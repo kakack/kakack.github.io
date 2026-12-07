@@ -47,22 +47,22 @@
   <text class="head" x="960" y="154">Model souping：同一起点，几次独立运行</text>
   <rect class="blue" x="966" y="300" width="180" height="90" rx="18"/>
   <text class="on" x="1056.0" y="351">主干 checkpoint</text>
-  <path class="flow" d="M1146 320C1230 250 1290 230 1360 230" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1146 345H1360" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1146 370C1230 440 1290 460 1360 460" marker-end="url(#arrow)"/>
-  <rect class="ivory" x="1360" y="195" width="200" height="70" rx="14"/>
-  <text class="label" x="1460.0" y="236">顺序 A 的终点</text>
-  <rect class="ivory" x="1360" y="310" width="200" height="70" rx="14"/>
-  <text class="label" x="1460.0" y="351">顺序 B 的终点</text>
-  <rect class="ivory" x="1360" y="425" width="200" height="70" rx="14"/>
-  <text class="label" x="1460.0" y="466">顺序 C 的终点</text>
+  <path class="flow" d="M1146 320C1215 250 1260 230 1314 230" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1146 345H1314" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1146 370C1215 440 1260 460 1314 460" marker-end="url(#arrow)"/>
+  <rect class="ivory" x="1316" y="195" width="196" height="70" rx="14"/>
+  <text class="label" x="1414.0" y="236">顺序 A 的终点</text>
+  <rect class="ivory" x="1316" y="310" width="196" height="70" rx="14"/>
+  <text class="label" x="1414.0" y="351">顺序 B 的终点</text>
+  <rect class="ivory" x="1316" y="425" width="196" height="70" rx="14"/>
+  <text class="label" x="1414.0" y="466">顺序 C 的终点</text>
   <polygon points="1654,275 1736,345 1654,415 1572,345" class="green"/>
   <text class="on" x="1654" y="341">插值</text>
   <text class="sd" x="1654" y="367">无屏障？</text>
-  <path class="flow" d="M1560 230C1620 230 1654 250 1654 275" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1560 460C1620 460 1654 440 1654 415" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1560 345H1572" marker-end="url(#arrow)"/>
-  <text class="lsmall" x="1190" y="222">同配比，不同数据顺序</text>
+  <path class="flow" d="M1512 230C1595 230 1654 245 1654 273" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1512 460C1595 460 1654 445 1654 417" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1512 345H1570" marker-end="url(#arrow)"/>
+  <text class="lsmall" x="1165" y="222">同配比，不同数据顺序</text>
   <text class="lsmall" x="966" y="540">通过检查再取均值：压低「这一次顺序碰巧如何」的方差</text>
   <text class="note" x="52" y="640">左边只需要一次运行；右边要付几次 mid-training 的算力，并且要求数据顺序可重放。</text>
   <text class="note" x="52" y="674">权重能直接平均，前提是几次运行从同一个 checkpoint 出发、落在同一片低损失区域。两次独立初始化的模型不满足这个前提。</text>

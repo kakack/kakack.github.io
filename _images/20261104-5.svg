@@ -51,7 +51,7 @@
   <circle cx="850" cy="472" r="8" fill="#D97757" stroke="#141413" stroke-width="3"/>
   <circle cx="960" cy="475" r="8" fill="#D97757" stroke="#141413" stroke-width="3"/>
   <circle cx="190" cy="312" r="10" fill="#FAF9F5" stroke="#141413" stroke-width="3.5"/>
-  <text class="lsmall" x="176" y="356">k=1：两者都是 0.6</text>
+  <text class="lsmall" x="224" y="317">k=1：两者都是 0.6</text>
   <text class="small" x="190" y="506">1</text>
   <text class="small" x="300" y="506">2</text>
   <text class="small" x="410" y="506">3</text>

@@ -96,7 +96,7 @@ RM 给整条回答一个分数，PPO 要的是每个 token 上的优势。中间
 第一步，把 KL 折进奖励。InstructGPT 写的是在每个 token 上加一项相对 SFT 模型的 KL 惩罚。常见的实现是：每个位置的奖励是这个 token 上的对数概率比，RM 的分数只加在最后一个 token 上。
 
 $$
-r_t = -\beta\,\log\frac{\pi_\theta(y_t\mid x,y_{\lt t})}{\pi_{\mathrm{ref}}(y_t\mid x,y_{\lt t})} + \mathbb{1}[t=T]\;r_\phi(x,y)
+r_t = -\beta\,\log\frac{\pi_\theta(y_t\mid x,y_{\lt t})}{\pi_{\mathrm{ref}}(y_t\mid x,y_{\lt t})} + \mathbf{1}[t=T]\;r_\phi(x,y)
 $$
 
 这一项是采样时算好的数，不带梯度。

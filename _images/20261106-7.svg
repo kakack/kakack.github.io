@@ -43,7 +43,7 @@
   <rect class="ivory" x="730" y="400" width="240" height="100" rx="18"/>
   <text class="label" x="850.0" y="444">门控值 g</text>
   <text class="small" x="850.0" y="472">选中者之间归一化 s</text>
-  <path class="flow" d="M630 330C680 330 660 220 700 220" marker-end="url(#arrow)"/>
+  <path class="flow" d="M630 330C655 330 655 220 676 220H696" marker-end="url(#arrow)"/>
   <path class="flow" d="M630 380C680 380 680 450 730 450" marker-end="url(#arrow)"/>
   <path class="flow" d="M850 304V400" marker-end="url(#arrow)"/>
   <text class="lsmall" x="866" y="356">谁被选中</text>

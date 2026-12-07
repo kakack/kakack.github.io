@@ -25,3 +25,14 @@ body.home-page .wrapper-content { padding: 0; }
   ::view-transition-old(*),
   ::view-transition-new(*) { animation: none !important; }
 }
+
+/* prevent wide display equations from overflowing narrow viewports */
+.MathJax_Display,
+.MJXc-display,
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0;
+}
