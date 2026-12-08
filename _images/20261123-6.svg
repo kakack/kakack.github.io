@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" role="img" aria-labelledby="title desc">
+  <title id="title">SparseX-vLLM v1 端到端数据流改造</title>
+  <desc id="desc">展示 SparseX 在 vLLM v1 0.11.0 上从 Entrypoint、KV Cache Manager / BlockPool、Scheduler、Worker Delta-RoPE 融合核到 Model Execution 的五步接入。</desc>
+  <defs>
+    <style>
+      .bg{fill:#FAF9F5}
+      .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:3.5}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:3.5}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:3.5}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:3.5}
+      .flow{fill:none;stroke:#141413;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:30px;fill:#141413}
+      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#FAF9F5;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:18px;fill:#141413;text-anchor:middle}
+      .sw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:18px;fill:#FAF9F5;text-anchor:middle}
+    </style>
+    <marker id="arrow" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 2L12 7L2 12" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1200" height="540"/>
+  <text class="title" x="36" y="48">SparseX-vLLM v1 端到端数据流：五步侵入式接入</text>
+  <path class="ink" d="M36 64L1164 64" stroke-width="2.5"/>
+
+  <!-- Row 1: 3 boxes -->
+  <rect class="orange" x="36" y="96" width="340" height="176" rx="16"/>
+  <text class="on" x="206" y="136">1. Entrypoint 预处理</text>
+  <text class="sw" x="206" y="172">展开 &lt;|reuse_*|&gt; 嵌套 JSON</text>
+  <text class="sw" x="206" y="204">复用边界 + 消息尾插入 padding</text>
+  <text class="sw" x="206" y="236">最外层区间前置重算偏移</text>
+
+  <rect class="blue" x="430" y="96" width="340" height="176" rx="16"/>
+  <text class="on" x="600" y="136">2. 双哈希表与块池</text>
+  <text class="sw" x="600" y="172">前缀段走原生 Prefix Cache</text>
+  <text class="sw" x="600" y="204">复用段查 Virtual Hash (B, e)</text>
+  <text class="sw" x="600" y="236">Frozen 块 ref=0 不回 free 队列</text>
+
+  <rect class="ivory" x="824" y="96" width="340" height="176" rx="16"/>
+  <text class="head" x="994" y="136">3. Scheduler 输出</text>
+  <text class="small" x="994" y="172">为命中虚拟块分配新物理块</text>
+  <text class="small" x="994" y="204">下发 block_mapping 与新旧位置</text>
+  <text class="small" x="994" y="236">生成三态 prompt_token_ids_q_mask</text>
+
+  <path class="flow" d="M376 184L426 184" marker-end="url(#arrow)"/>
+  <path class="flow" d="M770 184L820 184" marker-end="url(#arrow)"/>
+
+  <!-- Row 2: 2 boxes (right to left or left to right? Clean snake arrow down to left -> right!) -->
+  <rect class="ivory" x="36" y="330" width="530" height="176" rx="16"/>
+  <text class="head" x="301" y="370">4. Worker 融合核（step 内，前向前 RPC）</text>
+  <text class="small" x="301" y="408">单次 Launch 融合 K 增量 RoPE 旋转 + V 拷贝</text>
+  <text class="small" x="301" y="440">grid(num_layers, num_pairs, block_size)</text>
+  <text class="small" x="301" y="472">新块沿用原生布局与生命周期（数值为近似复用）</text>
+
+  <rect class="green" x="626" y="330" width="538" height="176" rx="16"/>
+  <text class="on" x="895" y="370">5. ModelRunner 与原生 FlashAttention</text>
+  <text class="sw" x="895" y="408">将非连续保留区间 [s, e) 拆为多条虚拟子请求</text>
+  <text class="sw" x="895" y="440">重写 query_start_loc / seq_lens / block_table</text>
+  <text class="sw" x="895" y="472">不改 FlashAttention CUDA Kernel（两条路径见图 7）</text>
+
+  <!-- Connector from box 3 bottom -> mid -> box 4 top -->
+  <path class="flow" d="M994 272L994 300L301 300L301 326" marker-end="url(#arrow)"/>
+  <path class="flow" d="M566 418L622 418" marker-end="url(#arrow)"/>
+</svg>

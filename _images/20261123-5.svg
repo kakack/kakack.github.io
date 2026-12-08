@@ -1,99 +1,105 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 840" role="img" aria-labelledby="title desc">
-  <title id="title">SparseX-vLLM v1 侵入式改造全景与两条执行路径</title>
-  <desc id="desc">展示 SparseX 在 vLLM v1 0.11.0 中的五大改造模块：Entrypoint 标记展开与块对齐、BlockPool 虚拟块与冻结池、Worker 融合 Delta-RoPE Kernel、ModelRunner 静态路径与 qwen3.py 边界层动态重写 FlashAttention Metadata。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+  <title id="title">RULER 16K 变量追踪（VT，Table 2）准确率对比</title>
+  <desc id="desc">展示 Qwen3-8B、Qwen3-30B-A3B 与 Qwen3-32B 在 RULER 16K 变量追踪子任务上六种方法的准确率对比，颜色映射与图 4 完全一致。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}
       .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
-      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4}
-      .orange{fill:#D97757;stroke:#141413;stroke-width:4}
-      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4}
-      .green{fill:#788C5D;stroke:#141413;stroke-width:4}
-      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
-      .dash{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:10 8;stroke-linecap:round}
-      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:36px;fill:#141413}
-      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413;text-anchor:middle}
-      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#FAF9F5;text-anchor:middle}
-      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#141413;text-anchor:middle}
-      .sw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#FAF9F5;text-anchor:middle}
-      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#141413}
+      .grid{fill:none;stroke:#141413;stroke-opacity:0.16;stroke-width:1.5}
+      .c-full{fill:#3D3D3A;stroke:#141413;stroke-width:2.5}
+      .c-hyb{fill:#D97757;stroke:#141413;stroke-width:2.5}
+      .c-nohyb{fill:#788C5D;stroke:#141413;stroke-width:2.5}
+      .c-cb{fill:#6A9BCC;stroke:#141413;stroke-width:2.5}
+      .c-epic{fill:#B8AFA3;stroke:#141413;stroke-width:2.5}
+      .c-naive{fill:#E6E2D8;stroke:#141413;stroke-width:2.5}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:30px;fill:#141413}
+      .sub{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:19px;fill:#141413}
+      .leg{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413}
+      .val{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:18px;fill:#141413;text-anchor:middle}
+      .grp{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413;text-anchor:middle}
+      .avg{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:18px;fill:#141413;text-anchor:middle}
+      .tick{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:end}
     </style>
-    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
-      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
   </defs>
 
-  <rect class="bg" width="1800" height="840"/>
-  <text class="title" x="52" y="58">SparseX-vLLM v1 侵入式改造：不改 FlashAttention Kernel 的五步接入</text>
-  <path class="ink" d="M52 76C520 74 1280 78 1748 75" stroke-width="2.5"/>
+  <rect class="bg" width="1200" height="680"/>
+  <text class="title" x="36" y="48">RULER 16K 变量追踪（VT，Table 2）：SparseX 接近全量重算</text>
+  <path class="ink" d="M36 64L1164 64" stroke-width="2.5"/>
 
-  <!-- Row 1: 4 Pipeline Stages -->
-  <!-- 1. Entrypoints -->
-  <rect class="orange" x="52" y="114" width="380" height="236" rx="18"/>
-  <text class="on" x="242" y="154">1. Entrypoint 预处理</text>
-  <text class="sw" x="242" y="186">serving_sparsex*.py</text>
-  <text class="sw" x="242" y="222">解析 &lt;|reuse_start/end|&gt; 嵌套 JSON</text>
-  <text class="sw" x="242" y="250">按 chat template 展开并去默认系统词</text>
-  <text class="sw" x="242" y="278">在复用边界插入 pad token 对齐块长</text>
-  <text class="sw" x="242" y="306">支持 recompute_ratio 前置重算偏移</text>
+  <!-- Legend (matching Fig 4 exact colors!) -->
+  <rect class="c-naive" x="36" y="84" width="22" height="18" rx="4"/>
+  <text class="leg" x="66" y="99">naive</text>
+  <rect class="c-epic" x="148" y="84" width="22" height="18" rx="4"/>
+  <text class="leg" x="178" y="99">EPIC</text>
+  <rect class="c-cb" x="252" y="84" width="22" height="18" rx="4"/>
+  <text class="leg" x="282" y="99">CacheBlend</text>
+  <rect class="c-nohyb" x="424" y="84" width="22" height="18" rx="4"/>
+  <text class="leg" x="454" y="99">SparseX (w/o hybrid)</text>
+  <rect class="c-hyb" x="684" y="84" width="22" height="18" rx="4"/>
+  <text class="leg" x="714" y="99">SparseX (w/ hybrid)</text>
+  <rect class="c-full" x="936" y="84" width="22" height="18" rx="4"/>
+  <text class="leg" x="966" y="99">full recompute</text>
 
-  <!-- 2. KV Cache Manager & BlockPool -->
-  <rect class="blue" x="488" y="114" width="400" height="236" rx="18"/>
-  <text class="on" x="688" y="154">2. 双哈希查表与块池管理</text>
-  <text class="sw" x="688" y="186">kv_cache_manager.py / block_pool.py</text>
-  <text class="sw" x="688" y="222">前缀段：原生链式 Prefix Cache 查找</text>
-  <text class="sw" x="688" y="250">复用段：parent_hash=None + extra_keys</text>
-  <text class="sw" x="688" y="278">Virtual Block 仅存指针与旧位置，不占显存</text>
-  <text class="sw" x="688" y="306">Frozen Pool 逻辑固定块，ref=0 不入 free 队列</text>
+  <!-- Plot: y=170 (1.00) to y=550 (0.00) -> height=380px -->
+  <line class="grid" x1="100" y1="170" x2="1156" y2="170"/>
+  <line class="grid" x1="100" y1="265" x2="1156" y2="265"/>
+  <line class="grid" x1="100" y1="360" x2="1156" y2="360"/>
+  <line class="grid" x1="100" y1="455" x2="1156" y2="455"/>
+  <line class="ink" x1="100" y1="550" x2="1156" y2="550" stroke-width="2.5"/>
+  <line class="ink" x1="100" y1="158" x2="100" y2="550" stroke-width="2.5"/>
 
-  <!-- 3. Scheduler & Output -->
-  <rect class="ivory" x="944" y="114" width="380" height="236" rx="18"/>
-  <text class="head" x="1134" y="154">3. Scheduler 输出扩展</text>
-  <text class="small" x="1134" y="186">scheduler.py / output.py</text>
-  <text class="small" x="1134" y="222">为命中虚拟块分配新物理块作载体</text>
-  <text class="small" x="1134" y="250">生成 block_mapping、old/new_positions</text>
-  <text class="small" x="1134" y="278">下发三态 prompt_token_ids_q_mask</text>
-  <text class="small" x="1134" y="306">与普通请求混排进同一调度步</text>
+  <text class="tick" x="88" y="176">1.00</text>
+  <text class="tick" x="88" y="271">0.75</text>
+  <text class="tick" x="88" y="366">0.50</text>
+  <text class="tick" x="88" y="461">0.25</text>
+  <text class="tick" x="88" y="556">0.00</text>
 
-  <!-- 4. Worker Delta-RoPE -->
-  <rect class="ivory" x="1380" y="114" width="368" height="236" rx="18"/>
-  <text class="head" x="1564" y="154">4. Worker 融合核搬运</text>
-  <text class="small" x="1564" y="186">gpu_worker.py / rope_realign_kernels.cu</text>
-  <text class="small" x="1564" y="222">前向执行前 collective_rpc 触发</text>
-  <text class="small" x="1564" y="250">单 kernel 融合 K ΔRoPE 旋转 + V 拷贝</text>
-  <text class="small" x="1564" y="278">grid(num_layers, num_pairs, block_size)</text>
-  <text class="small" x="1564" y="306">搬完后与原生 vLLM 物理块完全等价</text>
+  <!-- Group 1: Qwen3-8B (0.33, 0.49, 0.65, 0.80, 0.94, 1.00) -->
+  <!-- x starts at 128, bar w=42, step=48 => group width=282 -->
+  <rect class="c-naive" x="128" y="424.6" width="42" height="125.4" rx="5"/>
+  <text class="val" x="149" y="416">0.33</text>
+  <rect class="c-epic" x="176" y="363.8" width="42" height="186.2" rx="5"/>
+  <text class="val" x="197" y="355">0.49</text>
+  <rect class="c-cb" x="224" y="303.0" width="42" height="247.0" rx="5"/>
+  <text class="val" x="245" y="294">0.65</text>
+  <rect class="c-nohyb" x="272" y="246.0" width="42" height="304.0" rx="5"/>
+  <text class="val" x="293" y="237">0.80</text>
+  <rect class="c-hyb" x="320" y="192.8" width="42" height="357.2" rx="5"/>
+  <text class="val" x="341" y="184">0.94</text>
+  <rect class="c-full" x="368" y="170.0" width="42" height="380.0" rx="5"/>
+  <text class="val" x="389" y="161">1.00</text>
+  <text class="grp" x="269" y="592">Qwen3-8B</text>
+  <text class="avg" x="269" y="622">4 任务均值：0.94 vs. 0.96</text>
 
-  <path class="flow" d="M432 232L484 232" marker-end="url(#arrow)"/>
-  <path class="flow" d="M888 232L940 232" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1324 232L1376 232" marker-end="url(#arrow)"/>
+  <!-- Group 2: Qwen3-30B-A3B (0.37, 0.45, 0.54, 0.79, 0.97, 0.98) -->
+  <rect class="c-naive" x="480" y="409.4" width="42" height="140.6" rx="5"/>
+  <text class="val" x="501" y="401">0.37</text>
+  <rect class="c-epic" x="528" y="379.0" width="42" height="171.0" rx="5"/>
+  <text class="val" x="549" y="370">0.45</text>
+  <rect class="c-cb" x="576" y="344.8" width="42" height="205.2" rx="5"/>
+  <text class="val" x="597" y="336">0.54</text>
+  <rect class="c-nohyb" x="624" y="249.8" width="42" height="300.2" rx="5"/>
+  <text class="val" x="645" y="241">0.79</text>
+  <rect class="c-hyb" x="672" y="181.4" width="42" height="368.6" rx="5"/>
+  <text class="val" x="693" y="173">0.97</text>
+  <rect class="c-full" x="720" y="177.6" width="42" height="372.4" rx="5"/>
+  <text class="val" x="741" y="169">0.98</text>
+  <text class="grp" x="621" y="592">Qwen3-30B-A3B</text>
+  <text class="avg" x="621" y="622">4 任务均值：0.94 vs. 0.94</text>
 
-  <!-- Row 2: ModelRunner & Model Execution (Two Paths!) -->
-  <rect class="ivory" x="52" y="408" width="1696" height="380" rx="22"/>
-  <text class="head" x="900" y="450">5. 零自定义 Attention Kernel 的关键技巧：把非连续保留段拆成「虚拟子请求」喂给原生 FlashAttention</text>
-
-  <!-- Path A: boundary == -1 -->
-  <rect class="blue" x="88" y="478" width="760" height="222" rx="16"/>
-  <text class="on" x="468" y="514">路径 A：纯稀疏模式（--sparse-x-layer-boundary = -1）</text>
-  <text class="sw" x="468" y="546">在 gpu_model_runner.py 的 _prepare_inputs 阶段直接生效</text>
-  <text class="sw" x="468" y="578">只把 mask == 1 的非复用段喂进模型，每段连续区间 [s, e) 拆为一条虚拟子请求：</text>
-  <text class="sw" x="468" y="608">q_len = e - s ｜ seq_len = e ｜ 复用同一份 block_table 行</text>
-  <text class="sw" x="468" y="638">从 Layer 0 起即跳过全部复用段 Q 投影与 MLP，TTFT 最低</text>
-  <text class="sw" x="468" y="668">（约束：mask 跳变必须对齐 block_size，尾块必须全 1）</text>
-
-  <!-- Path B: boundary >= 0 -->
-  <rect class="green" x="952" y="478" width="760" height="222" rx="16"/>
-  <text class="on" x="1332" y="514">路径 B：Full+Sparse 混合模式（--sparse-x-layer-boundary ≥ 0）</text>
-  <text class="sw" x="1332" y="546">前 ℓ* 层在 ModelRunner 中展开为全量非前缀 prefill（受 max_num_batched_tokens 约束）</text>
-  <text class="sw" x="1332" y="578">在 qwen3.py 边界层执行 get_topk_token_indicies，选出最终保留索引</text>
-  <text class="sw" x="1332" y="608">原地调用 _apply_runtime_sparse_metadata 重写后续所有层的 query_start_loc / seq_lens /</text>
-  <text class="sw" x="1332" y="638">block_table / slot_mapping，并按索引裁剪 q, k, v 与 residual（关闭 cascade attention）</text>
-  <text class="sw" x="1332" y="668">后续层无缝复用原生 FlashAttention，末层按 _runtime_sparse_q_logits_indices 采样</text>
-
-  <!-- Arrow from Worker down into Model Execution -->
-  <path class="flow" d="M1564 350L1564 404" marker-end="url(#arrow)"/>
-
-  <!-- Bottom Footnote inside Row 2 -->
-  <text class="note" x="88" y="746">源码实装边界提醒：上述路径 B 的运行时边界层剪枝 hook 当前仅接在 qwen3.py；frozen 池在 scheduler.py 中支持保存与全量清空（DELETE ALL FROZEN BLOCKS），</text>
-  <text class="note" x="88" y="772">论文 §4.1 所述的 90% 水位自动 LRU 淘汰与更多模型后端（含 MoE 运行时 hook、guided decoding 兼容）仍属于后续工程补齐范围。</text>
+  <!-- Group 3: Qwen3-32B (0.45, 0.48, 0.66, 0.84, 1.00, 1.00) -->
+  <rect class="c-naive" x="832" y="379.0" width="42" height="171.0" rx="5"/>
+  <text class="val" x="853" y="370">0.45</text>
+  <rect class="c-epic" x="880" y="367.6" width="42" height="182.4" rx="5"/>
+  <text class="val" x="901" y="359">0.48</text>
+  <rect class="c-cb" x="928" y="299.2" width="42" height="250.8" rx="5"/>
+  <text class="val" x="949" y="290">0.66</text>
+  <rect class="c-nohyb" x="976" y="230.8" width="42" height="319.2" rx="5"/>
+  <text class="val" x="997" y="222">0.84</text>
+  <rect class="c-hyb" x="1024" y="170.0" width="42" height="380.0" rx="5"/>
+  <text class="val" x="1045" y="161">1.00</text>
+  <rect class="c-full" x="1072" y="170.0" width="42" height="380.0" rx="5"/>
+  <text class="val" x="1093" y="161">1.00</text>
+  <text class="grp" x="973" y="592">Qwen3-32B</text>
+  <text class="avg" x="973" y="622">4 任务均值：0.98 vs. 0.97</text>
 </svg>

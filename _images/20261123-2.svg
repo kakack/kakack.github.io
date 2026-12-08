@@ -1,109 +1,99 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 860" role="img" aria-labelledby="title desc">
-  <title id="title">NIAH 逐层信号稳定性对比：为什么不能在第 0 层做稀疏决策</title>
-  <desc id="desc">对比 Qwen3-30B-A3B 在两种 prompt 布局下，KV Cache 偏差信号（Layer 3 漂移到 Layer 14）与垂直注意力分数（稳定在 Layer 6-7）的差异，以及三阶段信息处理与 Full+Sparse 切换边界。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+  <title id="title">NIAH 逐层探针稳定性对比与三阶段分工</title>
+  <desc id="desc">对比 Qwen3-30B-A3B 在两种 prompt 布局下，KV Cache 偏差（Layer 3 漂移到 Layer 14）与 last-Q 垂直注意力分数（稳定在 Layer 6-7）的差异，以及边界层内外的计算分工。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}
       .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
-      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4}
-      .orange{fill:#D97757;stroke:#141413;stroke-width:4}
-      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4}
-      .green{fill:#788C5D;stroke:#141413;stroke-width:4}
-      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
-      .dash{fill:none;stroke:#D97757;stroke-width:4;stroke-dasharray:10 8;stroke-linecap:round}
-      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:36px;fill:#141413}
-      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:23px;fill:#141413;text-anchor:middle}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:3.5}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:3.5}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:3.5}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:3.5}
+      .flow{fill:none;stroke:#141413;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:30px;fill:#141413}
+      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:22px;fill:#141413;text-anchor:middle}
       .headl{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:22px;fill:#141413}
-      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:middle}
-      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#FAF9F5;text-anchor:middle}
-      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413;text-anchor:middle}
-      .smalll{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413}
-      .sw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#FAF9F5;text-anchor:middle}
-      .big{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:26px;fill:#FAF9F5;text-anchor:middle}
       .warn{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:19px;fill:#D97757;text-anchor:middle}
       .ok{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:19px;fill:#788C5D;text-anchor:middle}
+      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:19px;fill:#141413;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:18px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#FAF9F5;text-anchor:middle}
+      .sw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:18px;fill:#FAF9F5;text-anchor:middle}
+      .big{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:26px;fill:#FAF9F5;text-anchor:middle}
     </style>
-    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
-      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <marker id="arrow" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 2L12 7L2 12" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
   </defs>
 
-  <rect class="bg" width="1800" height="860"/>
-  <text class="title" x="52" y="58">NIAH 逐层探针（Qwen3-30B-A3B）：两种选词信号的层稳定性对比</text>
-  <path class="ink" d="M52 76C520 74 1280 78 1748 75" stroke-width="2.5"/>
+  <rect class="bg" width="1200" height="760"/>
+  <text class="title" x="36" y="48">NIAH 逐层探针（Qwen3-30B-A3B）：两种信号稳定性对比</text>
+  <path class="ink" d="M36 64L1164 64" stroke-width="2.5"/>
 
-  <!-- Left Panel: KV Deviation -->
-  <rect class="ivory" x="52" y="106" width="820" height="440" rx="22"/>
-  <text class="head" x="462" y="152">路线 A：基于 KV Cache 偏差（CacheBlend 思路）</text>
-  <text class="warn" x="462" y="186">稳定命中 Needle 的层随 Prompt 布局剧烈漂移（Layer 3 → Layer 14）</text>
+  <!-- Left Panel -->
+  <rect class="ivory" x="36" y="92" width="548" height="368" rx="18"/>
+  <text class="head" x="310" y="134">KV Cache 偏差（论文 Fig. 5）</text>
+  <text class="warn" x="310" y="168">随 Prompt 布局剧烈漂移：Layer 3 → Layer 14</text>
 
-  <!-- Left Box 1 -->
-  <rect class="ivory" x="88" y="216" width="356" height="214" rx="16"/>
-  <text class="label" x="266" y="250">布局 1：问题在 Needle 之前</text>
-  <text class="small" x="266" y="278">[问题] + [Reuse 含 Needle] + [Answer]</text>
-  <rect class="orange" x="128" y="302" width="276" height="66" rx="12"/>
-  <text class="big" x="266" y="344">Layer 3 命中</text>
-  <text class="small" x="266" y="402">问题先于 Needle 出现，早期偏差已显露</text>
+  <rect class="ivory" x="58" y="196" width="232" height="172" rx="14"/>
+  <text class="label" x="174" y="232">提问在 Needle 前</text>
+  <rect class="orange" x="80" y="256" width="188" height="58" rx="10"/>
+  <text class="big" x="174" y="294">Layer 3</text>
+  <text class="small" x="174" y="346">早期重合 Needle</text>
 
-  <!-- Left Box 2 -->
-  <rect class="ivory" x="480" y="216" width="356" height="214" rx="16"/>
-  <text class="label" x="658" y="250">布局 2：问题在 Needle 之后</text>
-  <text class="small" x="658" y="278">[导语] + [Reuse 含 Needle] + [问题]</text>
-  <rect class="orange" x="520" y="302" width="276" height="66" rx="12"/>
-  <text class="big" x="658" y="344">漂移到 Layer 14</text>
-  <text class="small" x="658" y="402">因果掩码下，Reuse 段早期看不到后置问题</text>
+  <rect class="ivory" x="330" y="196" width="232" height="172" rx="14"/>
+  <text class="label" x="446" y="232">提问在 Needle 后</text>
+  <rect class="orange" x="352" y="256" width="188" height="58" rx="10"/>
+  <text class="big" x="446" y="294">Layer 14</text>
+  <text class="small" x="446" y="346">信号滞后重合</text>
 
-  <path class="flow" d="M444 335L476 335" marker-end="url(#arrow)"/>
-  <text class="small" x="462" y="476">结论：KV 偏差同时混杂了「token 重要性」与「prompt 拼接路径」，</text>
-  <text class="small" x="462" y="504">固定在第 1 层选词在复杂交错结构下极易漏掉关键 token。</text>
+  <path class="flow" d="M290 285L326 285" marker-end="url(#arrow)"/>
+  <text class="small" x="310" y="410">偏差混杂了 token 重要性与拼接传播路径，</text>
+  <text class="small" x="310" y="438">固定在第 1 层选词易受布局影响。</text>
 
-  <!-- Right Panel: Attention Score -->
-  <rect class="ivory" x="928" y="106" width="820" height="440" rx="22"/>
-  <text class="head" x="1338" y="152">路线 B：基于垂直注意力分数（Sparse-Q 思路）</text>
-  <text class="ok" x="1338" y="186">两种 Prompt 布局下，Needle 信号都稳定收敛在 Layer 6–7</text>
+  <!-- Right Panel -->
+  <rect class="ivory" x="616" y="92" width="548" height="368" rx="18"/>
+  <text class="head" x="890" y="134">last-Q 垂直注意力分数（论文 Fig. 6）</text>
+  <text class="ok" x="890" y="168">两种布局均稳定收敛在 Layer 6–7</text>
 
-  <!-- Right Box 1 -->
-  <rect class="ivory" x="964" y="216" width="356" height="214" rx="16"/>
-  <text class="label" x="1142" y="250">布局 1：问题在 Needle 之前</text>
-  <text class="small" x="1142" y="278">[问题] + [Reuse 含 Needle] + [Answer]</text>
-  <rect class="green" x="1004" y="302" width="276" height="66" rx="12"/>
-  <text class="big" x="1142" y="344">Layer 7 稳定定位</text>
-  <text class="small" x="1142" y="402">尾部与非复用 Query 聚合前置指令与语境</text>
+  <rect class="ivory" x="638" y="196" width="232" height="172" rx="14"/>
+  <text class="label" x="754" y="232">提问在 Needle 前</text>
+  <rect class="green" x="660" y="256" width="188" height="58" rx="10"/>
+  <text class="big" x="754" y="294">Layer 7</text>
+  <text class="small" x="754" y="346">尾部聚合前置语境</text>
 
-  <!-- Right Box 2 -->
-  <rect class="ivory" x="1356" y="216" width="356" height="214" rx="16"/>
-  <text class="label" x="1534" y="250">布局 2：问题在 Needle 之后</text>
-  <text class="small" x="1534" y="278">[导语] + [Reuse 含 Needle] + [问题]</text>
-  <rect class="green" x="1396" y="302" width="276" height="66" rx="12"/>
-  <text class="big" x="1534" y="344">Layer 6 稳定定位</text>
-  <text class="small" x="1534" y="402">后置问题直接作为 Sparse-Q 指向 Needle</text>
+  <rect class="ivory" x="910" y="196" width="232" height="172" rx="14"/>
+  <text class="label" x="1026" y="232">提问在 Needle 后</text>
+  <rect class="green" x="932" y="256" width="188" height="58" rx="10"/>
+  <text class="big" x="1026" y="294">Layer 6</text>
+  <text class="small" x="1026" y="346">尾部直接指向 Needle</text>
 
-  <path class="flow" d="M1320 335L1352 335" marker-end="url(#arrow)"/>
-  <text class="small" x="1338" y="476">结论：注意力分数由当前任务的 Query 主动发起，对布局变化更鲁棒，</text>
-  <text class="small" x="1338" y="504">适合作为跨段重算的决策信号——但仍须度过早期结构层。</text>
+  <path class="flow" d="M870 285L906 285" marker-end="url(#arrow)"/>
+  <text class="small" x="890" y="410">由下游 Query 发起，对布局变化更稳定；</text>
+  <text class="small" x="890" y="438">SparseX 将其推广为分布式 Sparse-Q。</text>
 
-  <!-- Bottom: Three-stage Full+Sparse Hybrid Pipeline -->
-  <rect class="ivory" x="52" y="576" width="1696" height="234" rx="22"/>
-  <text class="headl" x="88" y="622">SparseX 的解法：Full + Sparse 混合注意力与三阶段层级分工</text>
+  <!-- Bottom: 3 Stages -->
+  <rect class="ivory" x="36" y="490" width="1128" height="240" rx="18"/>
+  <text class="headl" x="62" y="534">Full + Sparse 混合注意力的三阶段分工</text>
 
-  <!-- Stage 1 -->
-  <rect class="blue" x="88" y="648" width="460" height="126" rx="16"/>
-  <text class="on" x="318" y="684">阶段一：早期层（Layer 0 .. ℓ* - 1）</text>
-  <text class="sw" x="318" y="714">Full Attention（小模型 15–20% / 大模型 10–15%）</text>
-  <text class="sw" x="318" y="744">识别分段、标点与局部结构，避免过早误选</text>
+  <rect class="blue" x="62" y="558" width="326" height="144" rx="14"/>
+  <text class="on" x="225" y="594">早期层 (0 .. ℓ*-1)</text>
+  <text class="sw" x="225" y="630">全量稠密计算</text>
+  <text class="sw" x="225" y="660">小模型 15–20% / 大模型 10–15%</text>
+  <text class="sw" x="225" y="688">建立结构与粗略轮廓</text>
 
-  <!-- Stage 2 Decision -->
-  <rect class="green" x="620" y="648" width="460" height="126" rx="16"/>
-  <text class="on" x="850" y="684">阶段二：早中期边界层（Layer ℓ* 一次决策）</text>
-  <text class="sw" x="850" y="714">用 Sparse-Q 打分选出 Top-K 垂直块 + Overflow</text>
-  <text class="sw" x="850" y="744">此时关键区域轮廓已稳定，只需算这一次</text>
+  <rect class="green" x="436" y="558" width="332" height="144" rx="14"/>
+  <text class="on" x="602" y="594">边界层 (Layer ℓ*)</text>
+  <text class="sw" x="602" y="630">稠密 QKV 投影 + 一次打分</text>
+  <text class="sw" x="602" y="660">随即裁剪 q, k, v 与 residual</text>
+  <text class="sw" x="602" y="688">本层 Attn / MLP 已变稀疏</text>
 
-  <!-- Stage 3 -->
-  <rect class="orange" x="1152" y="648" width="560" height="126" rx="16"/>
-  <text class="on" x="1432" y="684">阶段三：中后期层（Layer ℓ*+1 .. L - 1）</text>
-  <text class="sw" x="1432" y="714">仅对保留集合 R 重算 QKV、稀疏注意力与 FFN</text>
-  <text class="sw" x="1432" y="744">其余 token 直接读取已 Delta-RoPE 对齐的缓存 KV</text>
+  <rect class="orange" x="816" y="558" width="322" height="144" rx="14"/>
+  <text class="on" x="977" y="594">后期层 (ℓ*+1 .. L-1)</text>
+  <text class="sw" x="977" y="630">QKV、Attn、MLP 全稀疏</text>
+  <text class="sw" x="977" y="660">仅算保留集合 R 的 token</text>
+  <text class="sw" x="977" y="688">其余直读对齐缓存 KV</text>
 
-  <path class="flow" d="M548 711L616 711" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1080 711L1148 711" marker-end="url(#arrow)"/>
+  <path class="flow" d="M388 630L432 630" marker-end="url(#arrow)"/>
+  <path class="flow" d="M768 630L812 630" marker-end="url(#arrow)"/>
 </svg>

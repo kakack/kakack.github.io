@@ -1,175 +1,132 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 880" role="img" aria-labelledby="title desc">
-  <title id="title">核心实验结果：质量-延迟权衡与 RULER 变量追踪表现</title>
-  <desc id="desc">左侧展示 LOCOMO 与 LongMemEval 上 Full Recompute、Naive Reuse、CacheBlend、EPIC 与 SparseX 的分数与 TTFT 对比；右侧展示 RULER VT 子任务在 Qwen3-8B、Qwen3-30B-A3B 与 Qwen3-32B 上的准确率对比。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title desc">
+  <title id="title">多轮长对话（Table 1）质量与 TTFT 对比（统一秒数轴）</title>
+  <desc id="desc">在统一的 0 到 16 秒横轴上展示 Qwen3-32B LOCOMO、Qwen3-30B-A3B LOCOMO 与 LongMemEval 的 TTFT 与质量分数，六种方法独立成条、颜色与图 5 一致。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}
       .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
-      .grid{fill:none;stroke:#141413;stroke-opacity:0.15;stroke-width:1.5}
-      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4}
-      .orange{fill:#D97757;stroke:#141413;stroke-width:2.5}
-      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:2.5}
-      .green{fill:#788C5D;stroke:#141413;stroke-width:2.5}
-      .muted{fill:#D8D5CC;stroke:#141413;stroke-width:2.5}
-      .dark{fill:#3D3D3A;stroke:#141413;stroke-width:2.5}
-      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:36px;fill:#141413}
-      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:22px;fill:#141413;text-anchor:middle}
-      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:17px;fill:#141413;text-anchor:middle}
-      .labell{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:16px;fill:#141413}
-      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413;text-anchor:middle}
-      .smallr{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413;text-anchor:end}
-      .val{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:14px;fill:#141413;text-anchor:middle}
-      .valw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:14px;fill:#FAF9F5;text-anchor:middle}
-      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#141413}
+      .grid{fill:none;stroke:#141413;stroke-opacity:0.16;stroke-width:1.5;stroke-dasharray:5 5}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:3}
+      .c-full{fill:#3D3D3A;stroke:#141413;stroke-width:2}
+      .c-hyb{fill:#D97757;stroke:#141413;stroke-width:2}
+      .c-nohyb{fill:#788C5D;stroke:#141413;stroke-width:2}
+      .c-cb{fill:#6A9BCC;stroke:#141413;stroke-width:2}
+      .c-epic{fill:#B8AFA3;stroke:#141413;stroke-width:2}
+      .c-naive{fill:#E6E2D8;stroke:#141413;stroke-width:2}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:30px;fill:#141413}
+      .sub{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:19px;fill:#141413}
+      .grp{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413}
+      .ylab{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:end}
+      .val{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:18px;fill:#141413}
+      .valh{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:18px;fill:#D97757}
+      .tick{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:middle}
     </style>
   </defs>
 
-  <rect class="bg" width="1800" height="880"/>
-  <text class="title" x="52" y="58">实验洞察：TTFT 压低 7×–10×，并把跨段变量追踪拉回全量重算水平</text>
-  <path class="ink" d="M52 76C520 74 1280 78 1748 75" stroke-width="2.5"/>
+  <rect class="bg" width="1200" height="900"/>
+  <text class="title" x="36" y="48">多轮长对话（Table 1）：统一秒数轴下的 TTFT 与质量</text>
+  <path class="ink" d="M36 64L1164 64" stroke-width="2.5"/>
+  <text class="sub" x="36" y="96">8×RTX 4090 / vLLM v1 0.11.0 / Judge: GPT-5.1（横轴统一为 0–16 s，右侧标注 Score ｜ TTFT）</text>
 
-  <!-- Left Panel: Multi-round Chat TTFT & Score (Table 1) -->
-  <rect class="ivory" x="52" y="106" width="836" height="634" rx="22"/>
-  <text class="head" x="470" y="150">多轮长对话（Table 1）：质量 vs. TTFT</text>
-  <text class="small" x="470" y="176">8×RTX 4090 / vLLM v1 0.11.0 / Judge: GPT-5.1（条长表示 TTFT，数字为 Score｜TTFT）</text>
+  <!-- Plot area: x=260 to x=900 (width=640px => 40px per second!) -->
+  <!-- Gridlines: 0s=260, 4s=420, 8s=580, 12s=740, 16s=900 -->
+  <line class="ink" x1="260" y1="120" x2="260" y2="824" stroke-width="2.5"/>
+  <line class="grid" x1="420" y1="120" x2="420" y2="824"/>
+  <line class="grid" x1="580" y1="120" x2="580" y2="824"/>
+  <line class="grid" x1="740" y1="120" x2="740" y2="824"/>
+  <line class="grid" x1="900" y1="120" x2="900" y2="824"/>
+  <line class="ink" x1="260" y1="824" x2="920" y2="824" stroke-width="2.5"/>
 
-  <!-- Sub-block 1: Qwen3-32B LOCOMO (max TTFT 9.23s -> width 500px) -->
-  <text class="labell" x="84" y="216">Qwen3-32B · LOCOMO（TTFT 压缩 10.6×）</text>
-  <!-- full: 9.23s -> 490px -->
-  <text class="smallr" x="274" y="248">full recompute</text>
-  <rect class="dark" x="286" y="230" width="490" height="24" rx="5"/>
-  <text class="valw" x="530" y="247">Score 0.68 ｜ 9.23 s</text>
+  <text class="tick" x="260" y="858">0 s</text>
+  <text class="tick" x="420" y="858">4 s</text>
+  <text class="tick" x="580" y="858">8 s</text>
+  <text class="tick" x="740" y="858">12 s</text>
+  <text class="tick" x="900" y="858">16 s</text>
 
-  <!-- CacheBlend: 1.32s -> 70px -->
-  <text class="smallr" x="274" y="282">CacheBlend</text>
-  <rect class="muted" x="286" y="264" width="70" height="24" rx="5"/>
-  <text class="labell" x="366" y="282">Score 0.60 ｜ 1.32 s</text>
+  <!-- Group 1: Qwen3-32B · LOCOMO (y=134..326) -->
+  <text class="grp" x="272" y="142">Qwen3-32B · LOCOMO（TTFT 9.23 s → 0.87 s，10.6×）</text>
 
-  <!-- SparseX w/ hybrid: 0.87s -> 46px -->
-  <text class="smallr" x="274" y="316">SparseX (w/ hybrid)</text>
-  <rect class="orange" x="286" y="298" width="46" height="24" rx="5"/>
-  <text class="labell" x="342" y="316" fill="#D97757">Score 0.67 ｜ 0.87 s</text>
+  <text class="ylab" x="248" y="176">full recompute</text>
+  <rect class="c-full" x="260" y="158" width="369.2" height="22" rx="4"/>
+  <text class="val" x="640" y="176">0.68 ｜ 9.23 s</text>
 
-  <!-- SparseX w/o hybrid: 0.66s -> 35px -->
-  <text class="smallr" x="274" y="350">SparseX (w/o hybrid)</text>
-  <rect class="blue" x="286" y="332" width="35" height="24" rx="5"/>
-  <text class="labell" x="331" y="350">Score 0.64 ｜ 0.66 s</text>
+  <text class="ylab" x="248" y="206">CacheBlend</text>
+  <rect class="c-cb" x="260" y="188" width="52.8" height="22" rx="4"/>
+  <text class="val" x="324" y="206">0.60 ｜ 1.32 s</text>
 
-  <!-- EPIC: 0.59s -> 31px -->
-  <text class="smallr" x="274" y="384">EPIC / naive reuse</text>
-  <rect class="muted" x="286" y="366" width="31" height="24" rx="5"/>
-  <text class="labell" x="327" y="384">EPIC 0.55 (0.59s) ｜ naive 0.54 (0.48s)</text>
+  <text class="ylab" x="248" y="236">SparseX (w/ hybrid)</text>
+  <rect class="c-hyb" x="260" y="218" width="34.8" height="22" rx="4"/>
+  <text class="valh" x="306" y="236">0.67 ｜ 0.87 s</text>
 
-  <path class="ink" d="M84 414L856 414" stroke-width="1.5" stroke-opacity="0.25"/>
+  <text class="ylab" x="248" y="266">SparseX (w/o hybrid)</text>
+  <rect class="c-nohyb" x="260" y="248" width="26.4" height="22" rx="4"/>
+  <text class="val" x="298" y="266">0.64 ｜ 0.66 s</text>
 
-  <!-- Sub-block 2: Qwen3-30B-A3B LongMemEval (max TTFT 15.58s -> width 490px) -->
-  <text class="labell" x="84" y="450">Qwen3-30B-A3B-Instruct-2507 · LongMemEval（TTFT 压缩 7.3×）</text>
-  <!-- full: 15.58s -> 490px -->
-  <text class="smallr" x="274" y="484">full recompute</text>
-  <rect class="dark" x="286" y="466" width="490" height="24" rx="5"/>
-  <text class="valw" x="530" y="483">Score 0.56 ｜ 15.58 s</text>
+  <text class="ylab" x="248" y="296">EPIC</text>
+  <rect class="c-epic" x="260" y="278" width="23.6" height="22" rx="4"/>
+  <text class="val" x="295" y="296">0.55 ｜ 0.59 s</text>
 
-  <!-- CacheBlend: 2.48s -> 78px -->
-  <text class="smallr" x="274" y="518">CacheBlend</text>
-  <rect class="muted" x="286" y="500" width="78" height="24" rx="5"/>
-  <text class="labell" x="374" y="518">Score 0.50 ｜ 2.48 s</text>
+  <text class="ylab" x="248" y="326">naive reuse</text>
+  <rect class="c-naive" x="260" y="308" width="19.2" height="22" rx="4"/>
+  <text class="val" x="291" y="326">0.54 ｜ 0.48 s</text>
 
-  <!-- SparseX w/ hybrid: 2.13s -> 67px -->
-  <text class="smallr" x="274" y="552">SparseX (w/ hybrid)</text>
-  <rect class="orange" x="286" y="534" width="67" height="24" rx="5"/>
-  <text class="labell" x="363" y="552" fill="#D97757">Score 0.60 ｜ 2.13 s</text>
+  <!-- Divider -->
+  <line class="ink" x1="36" y1="346" x2="1164" y2="346" stroke-width="1.5" stroke-opacity="0.2"/>
 
-  <!-- SparseX w/o hybrid: 1.15s -> 36px -->
-  <text class="smallr" x="274" y="586">SparseX (w/o hybrid)</text>
-  <rect class="blue" x="286" y="568" width="36" height="24" rx="5"/>
-  <text class="labell" x="332" y="586">Score 0.56 ｜ 1.15 s</text>
+  <!-- Group 2: Qwen3-30B-A3B · LOCOMO (y=366..556) -->
+  <text class="grp" x="272" y="376">Qwen3-30B-A3B · LOCOMO（TTFT 7.32 s → 0.67 s，10.9×）</text>
 
-  <!-- EPIC / naive -->
-  <text class="smallr" x="274" y="620">EPIC / naive reuse</text>
-  <rect class="muted" x="286" y="602" width="34" height="24" rx="5"/>
-  <text class="labell" x="330" y="620">EPIC 0.53 (1.09s) ｜ naive 0.51 (1.01s)</text>
+  <text class="ylab" x="248" y="410">full recompute</text>
+  <rect class="c-full" x="260" y="392" width="292.8" height="22" rx="4"/>
+  <text class="val" x="564" y="410">0.62 ｜ 7.32 s</text>
 
-  <text class="note" x="84" y="676">注：Qwen3-30B-A3B 在 LOCOMO 上从 full 0.62 / 7.32 s 降至 SparseX (w/ hybrid) 0.61 / 0.67 s（10.9×）；</text>
-  <text class="note" x="84" y="704">Qwen3-32B 因 LongMemEval 样本超出上下文窗口，论文未评测该项。</text>
+  <text class="ylab" x="248" y="440">CacheBlend</text>
+  <rect class="c-cb" x="260" y="422" width="29.2" height="22" rx="4"/>
+  <text class="val" x="301" y="440">0.59 ｜ 0.73 s</text>
 
-  <!-- Right Panel: RULER VT (Table 2) -->
-  <rect class="ivory" x="912" y="106" width="836" height="634" rx="22"/>
-  <text class="head" x="1330" y="150">RULER 16K 变量追踪（VT 子任务，Table 2）</text>
-  <text class="small" x="1330" y="176">跨 4K 片段追踪多跳变量赋值链：最考验跨段全局上下文恢复能力</text>
+  <text class="ylab" x="248" y="470">SparseX (w/ hybrid)</text>
+  <rect class="c-hyb" x="260" y="452" width="26.8" height="22" rx="4"/>
+  <text class="valh" x="298" y="470">0.61 ｜ 0.67 s</text>
 
-  <!-- Legend for right chart -->
-  <rect class="muted" x="952" y="200" width="22" height="16" rx="3"/>
-  <text class="note" x="980" y="213">naive</text>
-  <rect class="blue" x="1046" y="200" width="22" height="16" rx="3"/>
-  <text class="note" x="1074" y="213">CacheBlend</text>
-  <rect class="green" x="1192" y="200" width="22" height="16" rx="3"/>
-  <text class="note" x="1220" y="213">SparseX (w/o hybrid)</text>
-  <rect class="orange" x="1398" y="200" width="22" height="16" rx="3"/>
-  <text class="note" x="1426" y="213">SparseX (w/ hybrid)</text>
-  <rect class="dark" x="1596" y="200" width="22" height="16" rx="3"/>
-  <text class="note" x="1624" y="213">full</text>
+  <text class="ylab" x="248" y="500">SparseX (w/o hybrid)</text>
+  <rect class="c-nohyb" x="260" y="482" width="22.4" height="22" rx="4"/>
+  <text class="val" x="294" y="500">0.57 ｜ 0.56 s</text>
 
-  <!-- Chart area: y=260 (1.00) to y=600 (0.00), height=340px -->
-  <line class="grid" x1="986" y1="260" x2="1710" y2="260"/>
-  <line class="grid" x1="986" y1="345" x2="1710" y2="345"/>
-  <line class="grid" x1="986" y1="430" x2="1710" y2="430"/>
-  <line class="grid" x1="986" y1="515" x2="1710" y2="515"/>
-  <line class="ink" x1="986" y1="600" x2="1710" y2="600" stroke-width="2.5"/>
-  <line class="ink" x1="986" y1="250" x2="986" y2="600" stroke-width="2.5"/>
+  <text class="ylab" x="248" y="530">EPIC</text>
+  <rect class="c-epic" x="260" y="512" width="22.8" height="22" rx="4"/>
+  <text class="val" x="294" y="530">0.48 ｜ 0.57 s</text>
 
-  <text class="smallr" x="976" y="265">1.00</text>
-  <text class="smallr" x="976" y="350">0.75</text>
-  <text class="smallr" x="976" y="435">0.50</text>
-  <text class="smallr" x="976" y="520">0.25</text>
-  <text class="smallr" x="976" y="605">0.00</text>
+  <text class="ylab" x="248" y="560">naive reuse</text>
+  <rect class="c-naive" x="260" y="542" width="22.0" height="22" rx="4"/>
+  <text class="val" x="294" y="560">0.44 ｜ 0.55 s</text>
 
-  <!-- Group 1: Qwen3-8B (0.33, 0.65, 0.80, 0.94, 1.00) -->
-  <!-- x starts at 1018, bar width 32, gap 6 -->
-  <rect class="muted" x="1018" y="487.8" width="32" height="112.2" rx="4"/>
-  <text class="val" x="1034" y="480">0.33</text>
-  <rect class="blue" x="1056" y="379.0" width="32" height="221.0" rx="4"/>
-  <text class="val" x="1072" y="371">0.65</text>
-  <rect class="green" x="1094" y="328.0" width="32" height="272.0" rx="4"/>
-  <text class="val" x="1110" y="320">0.80</text>
-  <rect class="orange" x="1132" y="280.4" width="32" height="319.6" rx="4"/>
-  <text class="val" x="1148" y="272">0.94</text>
-  <rect class="dark" x="1170" y="260.0" width="32" height="340.0" rx="4"/>
-  <text class="val" x="1186" y="252">1.00</text>
-  <text class="label" x="1110" y="632">Qwen3-8B</text>
-  <text class="small" x="1110" y="654">4 任务均值 0.94 vs 0.96</text>
+  <!-- Divider -->
+  <line class="ink" x1="36" y1="580" x2="1164" y2="580" stroke-width="1.5" stroke-opacity="0.2"/>
 
-  <!-- Group 2: Qwen3-30B-A3B (0.37, 0.54, 0.79, 0.97, 0.98) -->
-  <rect class="muted" x="1262" y="474.2" width="32" height="125.8" rx="4"/>
-  <text class="val" x="1278" y="466">0.37</text>
-  <rect class="blue" x="1300" y="416.4" width="32" height="183.6" rx="4"/>
-  <text class="val" x="1316" y="408">0.54</text>
-  <rect class="green" x="1338" y="331.4" width="32" height="268.6" rx="4"/>
-  <text class="val" x="1354" y="323">0.79</text>
-  <rect class="orange" x="1376" y="270.2" width="32" height="329.8" rx="4"/>
-  <text class="val" x="1392" y="262">0.97</text>
-  <rect class="dark" x="1414" y="266.8" width="32" height="333.2" rx="4"/>
-  <text class="val" x="1430" y="258">0.98</text>
-  <text class="label" x="1354" y="632">Qwen3-30B-A3B</text>
-  <text class="small" x="1354" y="654">4 任务均值 0.94 vs 0.94</text>
+  <!-- Group 3: Qwen3-30B-A3B · LongMemEval (y=600..780) -->
+  <text class="grp" x="272" y="610">Qwen3-30B-A3B · LongMemEval（TTFT 15.58 s → 2.13 s，7.3×）</text>
 
-  <!-- Group 3: Qwen3-32B (0.45, 0.66, 0.84, 1.00, 1.00) -->
-  <rect class="muted" x="1506" y="447.0" width="32" height="153.0" rx="4"/>
-  <text class="val" x="1522" y="439">0.45</text>
-  <rect class="blue" x="1544" y="375.6" width="32" height="224.4" rx="4"/>
-  <text class="val" x="1560" y="367">0.66</text>
-  <rect class="green" x="1582" y="314.4" width="32" height="285.6" rx="4"/>
-  <text class="val" x="1598" y="306">0.84</text>
-  <rect class="orange" x="1620" y="260.0" width="32" height="340.0" rx="4"/>
-  <text class="val" x="1636" y="252">1.00</text>
-  <rect class="dark" x="1658" y="260.0" width="32" height="340.0" rx="4"/>
-  <text class="val" x="1674" y="252">1.00</text>
-  <text class="label" x="1598" y="632">Qwen3-32B</text>
-  <text class="small" x="1598" y="654">4 任务均值 0.98 vs 0.97</text>
+  <text class="ylab" x="248" y="644">full recompute</text>
+  <rect class="c-full" x="260" y="626" width="623.2" height="22" rx="4"/>
+  <text class="val" x="895" y="644">0.56 ｜ 15.58 s</text>
 
-  <text class="note" x="944" y="688">关键对照：单靠 Sparse-Q (w/o hybrid) 在 VT 上已领先 CacheBlend 15–25 个百分点；</text>
-  <text class="note" x="944" y="714">打开 hybrid 边界后再补齐最后 14–18 个百分点，几乎追平 full recompute。</text>
+  <text class="ylab" x="248" y="674">CacheBlend</text>
+  <rect class="c-cb" x="260" y="656" width="99.2" height="22" rx="4"/>
+  <text class="val" x="371" y="674">0.50 ｜ 2.48 s</text>
 
-  <!-- Bottom Summary Strip -->
-  <rect class="ivory" x="52" y="766" width="1696" height="72" rx="16"/>
-  <text class="note" x="84" y="809">三条最硬的实验结论：① 简单词频任务（CWE/FWE）对跨段交互不敏感，naive 也能拿高分；② 真正拉开差距的是多跳检索/变量追踪（VT/MQ-NIAH/LOCOMO）；③ Hybrid 边界用极小延迟增量兜住了复杂任务下限。</text>
+  <text class="ylab" x="248" y="704">SparseX (w/ hybrid)</text>
+  <rect class="c-hyb" x="260" y="686" width="85.2" height="22" rx="4"/>
+  <text class="valh" x="357" y="704">0.60 ｜ 2.13 s</text>
+
+  <text class="ylab" x="248" y="734">SparseX (w/o hybrid)</text>
+  <rect class="c-nohyb" x="260" y="716" width="46.0" height="22" rx="4"/>
+  <text class="val" x="318" y="734">0.56 ｜ 1.15 s</text>
+
+  <text class="ylab" x="248" y="764">EPIC</text>
+  <rect class="c-epic" x="260" y="746" width="43.6" height="22" rx="4"/>
+  <text class="val" x="315" y="764">0.53 ｜ 1.09 s</text>
+
+  <text class="ylab" x="248" y="794">naive reuse</text>
+  <rect class="c-naive" x="260" y="776" width="40.4" height="22" rx="4"/>
+  <text class="val" x="312" y="794">0.51 ｜ 1.01 s</text>
 </svg>
