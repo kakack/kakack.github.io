@@ -48,7 +48,7 @@
   <path class="flow" d="M634 282H674" marker-end="url(#arrow)"/>
   <path class="flow" d="M974 282H1014" marker-end="url(#arrow)"/>
   <path class="flow" d="M1294 282H1334" marker-end="url(#arrow)"/>
-  <text class="lsmall" x="84" y="358">记账：全部动作按正优势强化；若用于 SFT 合成，完整保留「空命中 → 改写查询」的恢复步骤。</text>
+  <text class="lsmall" x="84" y="358">记账：全部动作按正优势强化（b &lt; 1 时）；若用于 SFT 合成，完整保留「空命中 → 改写查询」的恢复步骤。</text>
 
   <!-- Trajectory B: Policy failure -->
   <rect class="panel" x="52" y="402" width="1696" height="196" rx="22"/>

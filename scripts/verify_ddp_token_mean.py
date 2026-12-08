@@ -60,7 +60,7 @@ def _softmax_ce_grad_sum(W, X, y):
 
 
 def run_equivalence_test() -> None:
-    """Pure-Python normalization equivalence test (explicitly simulates DDP 1/R average)."""
+    """Pure-Python normalization equivalence test (explicitly simulates DDP 1/R average, K=1 and K=2)."""
     W, X0, y0, X1, y1 = _make_dataset(seed=20261208)
     D, V = len(W), len(W[0])
     _, N_all, g_all = _softmax_ce_grad_sum(W, X0 + X1, y0 + y1)
@@ -68,28 +68,45 @@ def run_equivalence_test() -> None:
     _, n1, g1 = _softmax_ce_grad_sum(W, X1, y1)
     assert (n0, n1, N_all) == (12, 3, 15)
 
+    # K=2 gradient accumulation split: rank0=(7, 5), rank1=(2, 1) -> total N=15
+    _, n0a, g0a = _softmax_ce_grad_sum(W, X0[:7], y0[:7])
+    _, n0b, g0b = _softmax_ce_grad_sum(W, X0[7:], y0[7:])
+    _, n1a, g1a = _softmax_ce_grad_sum(W, X1[:2], y1[:2])
+    _, n1b, g1b = _softmax_ce_grad_sum(W, X1[2:], y1[2:])
+    assert (n0a, n0b, n1a, n1b) == (7, 5, 2, 1)
+
     R = 2
     N = n0 + n1
     g_ref = [[g_all[d][v] / N_all for v in range(V)] for d in range(D)]
     # Default DDP averages gradients across R ranks, so each rank scales by R * S_r / N:
-    g_ddp_ok = [[((R * g0[d][v] / N) + (R * g1[d][v] / N)) / R for v in range(V)] for d in range(D)]
+    g_ddp_k1 = [[((R * g0[d][v] / N) + (R * g1[d][v] / N)) / R for v in range(V)] for d in range(D)]
+    # K=2 accumulation: sum micro-batch grads locally under no_sync(), then DDP averages across R ranks:
+    g_ddp_k2 = [
+        [((R * g0a[d][v] / N + R * g0b[d][v] / N) + (R * g1a[d][v] / N + R * g1b[d][v] / N)) / R for v in range(V)]
+        for d in range(D)
+    ]
     # Broken: each rank averages locally first, then DDP averages those means:
     g_ddp_bad = [[((g0[d][v] / n0) + (g1[d][v] / n1)) / R for v in range(V)] for d in range(D)]
 
     tol = 1e-12
-    err_ok = max(abs(g_ddp_ok[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
+    err_k1 = max(abs(g_ddp_k1[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
+    err_k2 = max(abs(g_ddp_k2[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
     err_bad = max(abs(g_ddp_bad[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
 
-    assert err_ok <= tol, f"Expected <= {tol}, got {err_ok}"
+    assert err_k1 <= tol, f"Expected K=1 <= {tol}, got {err_k1}"
+    assert err_k2 <= tol, f"Expected K=2 <= {tol}, got {err_k2}"
     assert err_bad > 1e-2, f"Expected per-rank mean to diverge, got {err_bad}"
 
     print("[TEST TIER] 归一化等价性测试（Python 标准库模拟 DDP 1/R 平均，非多进程实测）")
     print(f"Python: {sys.version.split()[0]} | seed=20261208 | valid targets: rank0={n0}, rank1={n1}, global N={N}")
-    print(f"R * local_sum / N max_abs_grad_err = {err_ok:.3e} (tol={tol:.1e}) -> PASS")
-    print(f"per-rank mean     max_abs_grad_err = {err_bad:.6f} (> 1e-2, diverges as expected) -> PASS")
+    print(f"K=1 R * local_sum / N        max_abs_grad_err = {err_k1:.3e} (tol={tol:.1e}) -> PASS")
+    print(f"K=2 no_sync() R * sum / N    max_abs_grad_err = {err_k2:.3e} (tol={tol:.1e}) -> PASS")
+    print(f"per-rank mean (broken)       max_abs_grad_err = {err_bad:.6f} (> 1e-2, diverges as expected) -> PASS")
 
 
-def _ddp_worker(rank: int, world_size: int, port: int, W_init, shards, expected_N_global: int, mode: str, out_q):
+def _ddp_worker(rank: int, world_size: int, port: int, W_init, shards, expected_local_counts, mode: str, out_q):
+    from contextlib import nullcontext
+
     import torch
     import torch.distributed as dist
     import torch.nn as nn
@@ -110,21 +127,35 @@ def _ddp_worker(rank: int, world_size: int, port: int, W_init, shards, expected_
         X_t = torch.tensor(X_r, dtype=torch.float64)
         y_t = torch.tensor(y_r, dtype=torch.long)
 
-        # Compute global valid target count via all_reduce across ranks
-        n_valid_t = (y_t != -100).sum().to(dtype=torch.long)
+        # Assert local valid target count on each rank, then compute global N via real all_reduce
+        n_local = int((y_t != -100).sum().item())
+        assert n_local == expected_local_counts[rank], f"rank {rank}: expected {expected_local_counts[rank]}, got {n_local}"
+        n_valid_t = torch.tensor(n_local, dtype=torch.long)
         dist.all_reduce(n_valid_t, op=dist.ReduceOp.SUM)
         n_global = int(n_valid_t.item())
-        assert n_global == expected_N_global, f"Expected N={expected_N_global}, got {n_global}"
+        assert n_global == sum(expected_local_counts), f"Expected N={sum(expected_local_counts)}, got {n_global}"
 
-        logits = ddp_model(X_t)
-        if mode == "global_token_mean":
+        if mode == "global_token_mean_k1":
+            logits = ddp_model(X_t)
             loss_sum = F.cross_entropy(logits, y_t, ignore_index=-100, reduction="sum")
-            loss = (world_size * loss_sum) / n_global
+            ((world_size * loss_sum) / n_global).backward()
+        elif mode == "global_token_mean_k2_nosync":
+            # K=2 micro-batches per rank: rank0=(7, 5), rank1=(2, 1) valid targets; step 0 uses no_sync()
+            split = 7 if rank == 0 else 2
+            micro_batches = [(X_t[:split], y_t[:split]), (X_t[split:], y_t[split:])]
+            for k, (xm, ym) in enumerate(micro_batches):
+                ctx = ddp_model.no_sync() if k == 0 else nullcontext()
+                with ctx:
+                    loss_sum = F.cross_entropy(ddp_model(xm), ym, ignore_index=-100, reduction="sum")
+                    ((world_size * loss_sum) / n_global).backward()
         else:
-            loss = F.cross_entropy(logits, y_t, ignore_index=-100, reduction="mean")
-        loss.backward()
+            loss = F.cross_entropy(ddp_model(X_t), y_t, ignore_index=-100, reduction="mean")
+            loss.backward()
+
         if rank == 0:
-            out_q.put(ddp_model.module.weight.grad.detach().cpu().tolist())
+            out_q.put((ddp_model.module.weight.grad.detach().cpu().tolist(), n_local, n_global))
+        else:
+            out_q.put((None, n_local, n_global))
     finally:
         dist.destroy_process_group()
 
@@ -141,6 +172,7 @@ def run_real_ddp_test() -> None:
 
     W, X0, y0, X1, y1 = _make_dataset(seed=20261208)
     D, V = len(W), len(W[0])
+    expected_local = (12, 3)
     # Single-process reference
     lin = nn.Linear(D, V, bias=False).double()
     with torch.no_grad():
@@ -151,25 +183,36 @@ def run_real_ddp_test() -> None:
     g_ref = lin.weight.grad.detach()
 
     ctx = mp.get_context("spawn")
-    q_ok, q_bad = ctx.Queue(), ctx.Queue()
     shards = [(X0, y0), (X1, y1)]
-    port_ok = _find_free_port()
-    mp.spawn(_ddp_worker, args=(2, port_ok, W, shards, 15, "global_token_mean", q_ok), nprocs=2, join=True)
-    port_bad = _find_free_port()
-    mp.spawn(_ddp_worker, args=(2, port_bad, W, shards, 15, "per_rank_mean", q_bad), nprocs=2, join=True)
-    g_ok = torch.tensor(q_ok.get(), dtype=torch.float64)
-    g_bad = torch.tensor(q_bad.get(), dtype=torch.float64)
+
+    def _run_mode(mode: str):
+        q = ctx.Queue()
+        port = _find_free_port()
+        mp.spawn(_ddp_worker, args=(2, port, W, shards, expected_local, mode, q), nprocs=2, join=True)
+        res = [q.get(), q.get()]
+        grad_list = next(g for g, _, _ in res if g is not None)
+        local_counts = sorted((n for _, n, _ in res), reverse=True)
+        n_global = res[0][2]
+        assert local_counts == [12, 3] and n_global == 15
+        return torch.tensor(grad_list, dtype=torch.float64)
+
+    g_k1 = _run_mode("global_token_mean_k1")
+    g_k2 = _run_mode("global_token_mean_k2_nosync")
+    g_bad = _run_mode("per_rank_mean")
 
     tol = 1e-12
-    err_ok = (g_ok - g_ref).abs().max().item()
+    err_k1 = (g_k1 - g_ref).abs().max().item()
+    err_k2 = (g_k2 - g_ref).abs().max().item()
     err_bad = (g_bad - g_ref).abs().max().item()
-    assert err_ok <= tol, f"Expected <= {tol}, got {err_ok}"
+    assert err_k1 <= tol, f"Expected K=1 <= {tol}, got {err_k1}"
+    assert err_k2 <= tol, f"Expected K=2 <= {tol}, got {err_k2}"
     assert err_bad > 1e-2, f"Expected per-rank mean to diverge, got {err_bad}"
 
     print(f"[TEST TIER] 真实 2 进程 CPU Gloo DDP 实测 (torch=={torch.__version__})")
-    print(f"Python: {sys.version.split()[0]} | seed=20261208 | valid targets: rank0=12, rank1=3, global N=15")
-    print(f"R * local_sum / N max_abs_grad_err = {err_ok:.3e} (tol={tol:.1e}) -> PASS")
-    print(f"per-rank mean     max_abs_grad_err = {err_bad:.6f} (> 1e-2, diverges as expected) -> PASS")
+    print(f"Python: {sys.version.split()[0]} | seed=20261208 | asserted valid targets: rank0={expected_local[0]}, rank1={expected_local[1]}, global N=15")
+    print(f"K=1 R * local_sum / N        max_abs_grad_err = {err_k1:.3e} (tol={tol:.1e}) -> PASS")
+    print(f"K=2 no_sync() R * sum / N    max_abs_grad_err = {err_k2:.3e} (tol={tol:.1e}) -> PASS")
+    print(f"per-rank mean (broken)       max_abs_grad_err = {err_bad:.6f} (> 1e-2, diverges as expected) -> PASS")
 
 
 if __name__ == "__main__":

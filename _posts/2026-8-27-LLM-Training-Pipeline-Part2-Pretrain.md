@@ -81,7 +81,7 @@ g_ddp_ok  = ((R * g0 / N) + (R * g1 / N)) / R        # 默认 DDP 1/R 平均：�
 g_ddp_bad = ((g0 / n0) + (g1 / n1)) / R              # 错法：各卡先 mean 再平均，短卡被放大
 ```
 
-从仓库根目录执行（注意区分测试层级）：
+从仓库根目录执行（同时覆盖 `K=1` 单步与 `K=2` `no_sync()` 梯度累积，注意区分测试层级）：
 - **归一化等价性测试（仅需 Python ≥ 3.10 标准库，手工模拟 DDP 的 `1/R` 平均）**：`python3 scripts/verify_ddp_token_mean.py`；
 - **真实两进程 CPU Gloo DDP 实测（需 `torch >= 2.1`，无需 GPU）**：`python3 scripts/verify_ddp_token_mean.py --real-ddp`。
 

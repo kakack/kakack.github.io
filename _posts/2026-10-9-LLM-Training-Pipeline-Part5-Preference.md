@@ -235,15 +235,16 @@ $$
 
 ### 4.1 最小 DPO 损失逻辑（对照 TRL [`v0.16.1`](https://github.com/huggingface/trl/blob/v0.16.1/trl/trainer/dpo_trainer.py) `DPOTrainer`）
 
-对照固定版本 TRL [`v0.16.1` `dpo_trainer.py`](https://github.com/huggingface/trl/blob/v0.16.1/trl/trainer/dpo_trainer.py) 在 `loss_type == "sigmoid"`、散度为 reverse KL 时的路径：先分别减去 reference 的序列对数概率，再把两条对数比相减，$$\beta$$ 乘在这个差上进 logistic。下面 6 行为**最小逻辑示意**（非完整框架源码，标准 sigmoid DPO 仍用序列求和）：
+对照固定版本 TRL [`v0.16.1` `dpo_trainer.py`](https://github.com/huggingface/trl/blob/v0.16.1/trl/trainer/dpo_trainer.py) 在 `loss_type == "sigmoid"`、散度为 reverse KL 时的路径：先算 policy 两条序列对数概率之差 `logratios` 和 reference 之差 `ref_logratios`，再取两者之差 `logits`（等价于两条隐式对数比相减），最后把 $$\beta$$ 乘在 `logits` 上进 logistic。下面 6 行为该分支的**最小逻辑示意**（变量名对齐 `v0.16.1` `dpo_loss`，标准 sigmoid DPO 仍用序列求和）：
 
 ```python
-chosen_logratios = chosen_logps - ref_chosen_logps
-rejected_logratios = rejected_logps - ref_rejected_logps
-chosen_scores = chosen_logratios          # reverse_kl 分支
-rejected_scores = rejected_logratios
-delta_score = chosen_scores - rejected_scores
-per_sequence_loss = -F.logsigmoid(self.beta * delta_score)
+logratios = chosen_logps - rejected_logps
+ref_logratios = ref_chosen_logps - ref_rejected_logps
+logits = logratios - ref_logratios                       # reverse_kl 分支
+losses = (
+    -F.logsigmoid(self.beta * logits) * (1 - self.label_smoothing)
+    - F.logsigmoid(-self.beta * logits) * self.label_smoothing
+)
 ```
 
 这六行和 3.1 节的公式逐项对应。同一文件里 `loss_type == "ipo"` 的长度归一化发生在**平方损失之前、构造序列对数概率之际**，而非「先算完平方损失再把最终 loss 除以长度」：
@@ -259,9 +260,9 @@ per_sequence_loss = -F.logsigmoid(self.beta * delta_score)
 
 - 设当前待更新策略 $$\pi_\theta$$ 给出的序列对数概率为：`chosen_logps = -3.0`、`rejected_logps = -4.0`；
 - 设冻结的 reference $$\pi_{\mathrm{ref}}$$ 给出的序列对数概率为：`ref_chosen_logps = -2.0`、`ref_rejected_logps = -2.5`；
-- 两条对数比分别为：`chosen_logratios = -3.0 - (-2.0) = -1.0`，`rejected_logratios = -4.0 - (-2.5) = -1.5`；
-- 隐式偏好差：`delta_score = (-1.0) - (-1.5) = +0.5`；
-- 教学取 $$\beta = 1.0$$，代入 `per_sequence_loss = -log σ(0.5) = log(1 + e^{-0.5}) ≈ 0.4741`（约 **0.474**），对应的梯度权重 $$\sigma(-0.5) \approx 0.378$$。
+- 两条隐式对数比分别为：`chosen_logps - ref_chosen_logps = -3.0 - (-2.0) = -1.0`，`rejected_logps - ref_rejected_logps = -4.0 - (-2.5) = -1.5`；
+- 偏好相对差：`logits = logratios - ref_logratios = (-3.0 - (-4.0)) - (-2.0 - (-2.5)) = +0.5`（与 `(-1.0) - (-1.5)` 等价）；
+- 教学取 $$\beta = 1.0$$、`label_smoothing = 0`，代入 `losses = -log σ(0.5) = log(1 + e^{-0.5}) ≈ 0.4741`（约 **0.474**），对应的梯度权重 $$\sigma(-0.5) \approx 0.378$$。
 
 这组极简算术直接暴露了 3.2 节说的核心现象：此时 chosen 的绝对对数概率 `-3.0` **已经低于** reference 的 `-2.0`（绝对概率在往下掉），但只要 rejected 掉得更狠（`-4.0` 相对 `-2.5` 掉了 `1.5`），相对差 `+0.5` 仍然为正，DPO 损失仍然在往下走。没有把 `chosen_logps` 与 `rejected_logps` 分开画监控曲线，只看总损失下降，根本看不出 chosen 的绝对概率其实在下滑。
 

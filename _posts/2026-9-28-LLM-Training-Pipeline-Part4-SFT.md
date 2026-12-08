@@ -188,7 +188,7 @@ DeepSeek-V3 的指令数据是 150 万条，覆盖多个领域，各领域的构
   3. **数据整理器消费掩码与 `packing` 限定**：[`DataCollatorForLanguageModeling`](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/sft_trainer.py) 自身只有 `completion_only_loss` 属性（没有单独的 `assistant_only_loss` 属性），批处理时在 `completion_only_loss=True` 且样本含 `completion_mask` 时屏蔽 prompt，以及在样本含 `assistant_masks` 时把非 assistant 位置与 padding 位置置为 `-100`。**但务必注意 `v0.19.1` 的预处理限制**：当同时开启 `packing=True` 时，`SFTTrainer._prepare_dataset` 在调用 `pack_dataset` 之前会先执行 `dataset.select_columns("input_ids")`，直接丢弃 `assistant_masks` 与 `completion_mask` 列（`use_liger_kernel=True` 亦同理）。因此 `v0.19.1` 下这两类掩码只在不开启 `packing` 的路径上生效；若需 packing 与掩码兼得，必须升级版本并在整理后抽检真实 `labels`。
 - **LLaMA-Factory 固定核对版本 [`v0.9.3`](https://github.com/hiyouga/LLaMA-Factory/blob/v0.9.3/src/llamafactory/data/processor/supervised.py)**：`SupervisedDatasetProcessor._encode_data_example` 通过 `data_args.train_on_prompt` 与 `data_args.mask_history` 控制 label（`IGNORE_INDEX = -100`）；开启 `mask_history` 时先把多轮对话倒序，使 `turn_idx == 0` 对应最后一轮，其余历史轮的 target 一律填 `IGNORE_INDEX`。
 
-下面 12 行为两套路径的**最小逻辑示意**（非完整框架源码，具体签名以所链 tag 为准）：
+下面 10 行为两套路径的**最小逻辑示意**（非完整框架源码，具体签名以所链 tag 为准）：
 
 ```python
 # 1) TRL v0.19.1 逻辑示意：SFTTrainer 预处理产出 mask 列，DataCollatorForLanguageModeling 消费该列
@@ -241,44 +241,46 @@ DeepSeek-V3 把多条样本打进同一条序列。打包之后有三件事要�
 
 ### 4.5 贯穿主案例与单测：让一条样本同时通过训练和部署两端
 
-单测是第一篇 QA gate 里「packed sequence mask 单测」在 SFT 侧的兑现。下面用贯穿第一篇的**单位换算**主题构造同一条两轮样本（教学示例），依次走完渲染、token/label 对照、分母计数、真实部署前缀比对，以及三个能让错误实现立刻挂掉的变体。不要写死所有模型都必须使用同一种结束标记，代码里把模板轮次结束符参数化为 `turn_stop`（且不默认它等于 `tok.eos_token`）。
+单测是第一篇 QA gate 里「packed sequence mask 单测」在 SFT 侧的兑现。下面用贯穿第一篇的**单位换算**主题构造同一条两轮样本（教学示例），依次走完渲染、token/label 对照、分母计数、真实部署前缀比对，以及三个必触发失败的检查项。不要写死所有模型都必须使用同一种结束标记，代码里把模板轮次结束符定义为常量 `TURN_TERMINATOR`（且显式断言它不等于 `tok.eos_token`）。
 
-先看同一条两轮样本在两种 mask 策略下的分母对比（以下 token 数为教学示意切分，实际随 tokenizer 变化）：
+先看同一条两轮样本在两种 mask 策略下的分母对比（以下 token 数为按词片估算的教学示意切分，实际随 tokenizer 变化）：
 
 | 片段 | 文本示意 | 「每一轮 assistant」label | 「只训最后一轮」label | 示意 token 数 |
 |---|---|---|---|---:|
-| system + user 1 | `只回答数值与单位。` / `2.5 bar 等于多少 kPa？` | 全部 `-100` | 全部 `-100` | 22 |
+| system + user 1 | `只回答数值与单位，不要多余解释。` / `2.5 bar 等于多少 kPa？` | 全部 `-100` | 全部 `-100` | 22 |
 | assistant 1 header | 模板注入的 role 头与换行 | 全部 `-100` | 全部 `-100` | 4 |
 | assistant 1 载荷 | `250 kPa` + 结束符 | 等于自身（进损失） | 全部 `-100` | 4 |
 | user 2 + assistant 2 header | `换成标准大气压 atm 呢？` + 模板注入 role 头 | 全部 `-100` | 全部 `-100` | 16 |
 | assistant 2 载荷 | `2.47 atm` + 结束符 | 等于自身（进损失） | 等于自身（进损失） | 5 |
 | **shift 后有效分母 `len(T)`** | **`(labels[1:] != -100).sum()`** | **9** | **5** | — |
 
-把检查写成核心断言（训练打标路径与部署渲染路径各自独立；模板轮次结束符以实际模板约定的 `turn_stop` 如 `<|eot_id|>` 为准，**不默认等于 `tok.eos_token`**）：
+注：上表数字为便于口算的词片示意（`9 / 5`）；下方仓库脚本采用字节级/字符级分词，对同一条两轮样本实际打印的 `shifted_valid_targets` 为 **`17 / 9`**。
+
+把检查写成核心断言（训练打标路径与部署渲染路径各自独立；模板轮次结束符以实际模板约定的 `TURN_TERMINATOR` 如 `<|eot_id|>` 为准，**并断言不等于 `tok.eos_token`**）：
 
 ```python
 # 核心断言（完整可独立运行脚本见 scripts/verify_sft_template_and_masks.py）
-ex = train_encode(msgs, policy="all_assistant")          # 训练路径：按模板 generation 区间产出 labels
+ex = train_encode(MSGS, policy="all_assistant")          # 训练路径：按模板 generation 区间产出 labels
 ids, labels = ex["input_ids"], ex["labels"]
-assert trainable_spans(ids, labels, decode_fn) == [f"250 kPa{turn_stop}", f"2.47 atm{turn_stop}"]
 assert all(l in (-100, i) for i, l in zip(ids, labels))  # label 未提前手工错位
+assert trainable_spans(ids, labels, decode_fn) == [f"250 kPa{TURN_TERMINATOR}", f"2.47 atm{TURN_TERMINATOR}"]
 # 独立部署路径：只喂截至最后一条 user 的 history + add_generation_prompt=True
-deploy_prefix = deploy_render_prefix(msgs[:-1])
+deploy_prefix = deploy_render_prefix(MSGS[:-1])
 last_ans_start = max(k for k in range(1, len(labels)) if labels[k] != -100 and labels[k - 1] == -100)
 assert ids[:last_ans_start] == deploy_prefix             # 逐位对齐（含 BOS、header、换行）
 ```
 
-完整可运行脚本及固定模板快照放在仓库内：[scripts/verify_sft_template_and_masks.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_sft_template_and_masks.py) 与 [scripts/llama3_chat_template_snapshot.jinja](https://github.com/kakack/kakack.github.io/blob/master/scripts/llama3_chat_template_snapshot.jinja)（无需下载模型权重）：
-- **固定模板的部署路径集成测试**（需 `transformers >= 4.53.2` 与 `tokenizers`，验证真实 `PreTrainedTokenizerFast.apply_chat_template`，不声称覆盖生产服务）：`python3 scripts/verify_sft_template_and_masks.py --mode real`；
+完整可运行脚本及模板文件放在仓库内：[scripts/verify_sft_template_and_masks.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_sft_template_and_masks.py) 与 [scripts/llama3_chat_template_snapshot.jinja](https://github.com/kakack/kakack.github.io/blob/master/scripts/llama3_chat_template_snapshot.jinja)（无需下载模型权重）：
+- **固定模板的部署路径集成测试**（需 `transformers >= 4.53.2` 与 `tokenizers`）：`python3 scripts/verify_sft_template_and_masks.py --mode real`。**披露实现边界**：该模式使用本地构造的完整 256 字节级 BPE（无 merges）来调用真实的 `PreTrainedTokenizerFast.apply_chat_template` 接口，而非官方 Llama 3 分词器；仓库内的 `llama3_chat_template_snapshot.jinja` 是在 Llama-3 风格模板上补加 {% raw %}`{% generation %}` / `{% endgeneration %}`{% endraw %} 标记的改写模板，并非官方原样快照，也不声称覆盖生产服务。
 - **无依赖离线 mock 验证**（仅验证断言逻辑，不可替代真实 tokenizer/template 集成测试）：`python3 scripts/verify_sft_template_and_masks.py --mode mock`。
 
 为什么最后一条必须改用 `msgs[:-1]` 加 `add_generation_prompt=True`，而不是拿含正确答案的完整 `msgs` 重渲染一次？因为完整对话重渲染走的是模板的「闭合消息」分支，永远测不到部署入口拼接生成提示（generation prompt）时多加或少加一个换行的 bug。
 
-最后再放**三个专门让错误实现失败的变体测试**，放进同一套 CI 门禁：
+最后再放**三个必捕获失败的变体测试**（变体 1 直接测模板渲染路径，变体 2 与变体 3 为截断过滤和打包边界检查器的自检），放进同一套 CI 门禁：
 
 1. **变体 1（部署多了一个换行）**：人为把部署入口模板在 assistant header 后多加一个 `\n`。此时完整对话对照可能放过它，但上面的 `ids[:last_ans_start] == deploy_prefix` 断言会立刻报末位 token 不等。
-2. **变体 2（截断恰好删光所有受监督 token）**：当长 prompt 截到 `max_len` 后，`labels[1:]` 全为 `-100`，shift 后有效目标数 `n_valid == 0`。直接对单样本取 mean 会除零产生 `NaN`；单测必须断言预处理阶段**显式丢弃零监督样本并记入丢弃统计**（训练循环侧对全局 `N == 0` 的异常批同样跳过更新）。
-3. **变体 3（packing 跨样本目标泄漏）**：把样本 A 与样本 B 拼进同一序列、附带 `doc_ids`，断言凡是 `doc_ids[t] != doc_ids[t - 1]` 的样本首位置 `t`，其 `labels[t]` 必须为 `-100`——防止 shift 后样本 A 的最后一个 logit 去预测样本 B 的开头，同时复用第一篇 4.14 节的 block-diagonal attention 断言。
+2. **变体 2（截断恰好删光所有受监督 token，检查器自检）**：当长 prompt 截到 `max_len` 后，`labels[1:]` 全为 `-100`，shift 后有效目标数 `n_valid == 0`。若直接对单样本取 mean 会除零产生 `NaN`；单测自检预处理过滤函数是否**显式丢弃零监督样本并记入丢弃统计**（训练循环侧对全局 `N == 0` 的异常批同样跳过更新）。
+3. **变体 3（packing 跨样本目标泄漏，检查器自检）**：把样本 A 与样本 B 拼进同一序列、附带 `doc_ids`，自检边界检查函数对凡是 `doc_ids[t] != doc_ids[t - 1]` 的样本首位置 `t`，是否强制要求 `labels[t] == -100`——防止 shift 后样本 A 的最后一个 logit 去预测样本 B 的开头（block-diagonal attention 断言见第一篇 4.14 节，本脚本仅覆盖 label 边界，不重复实现注意力断言）。
 
 ![从部署入口反查训练样本：逐位前缀对齐与三个必失败变体](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261110-6.png)
 

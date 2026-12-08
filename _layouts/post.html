@@ -46,21 +46,21 @@ layout: default
   {% assign prev_idx = series_idx | minus: 1 %}
   {% assign next_idx = series_idx | plus: 1 %}
   {% assign series_total = series_stages | size %}
-  <nav class="series-nav" aria-label="系列导航">
-    <div class="series-nav-header">《大模型是怎么炼成的》系列（{{ series_idx | plus: 1 }} / {{ series_total }}）</div>
+  <nav class="series-nav" aria-label="Series navigation">
+    <div class="series-nav-header">LLM Training Pipeline · Part {{ series_idx | plus: 1 }} of {{ series_total }}</div>
     <div class="series-nav-links">
       <span class="series-prev">
         {% if prev_idx >= 0 %}
           {% assign prev_st = series_stages[prev_idx] %}
-          <a href="{{ site.url }}{{ site.baseurl }}{{ prev_st.url }}">← 系列上一篇：{{ prev_st.name }}</a>
+          <a href="{{ site.url }}{{ site.baseurl }}{{ prev_st.url }}">← Prev in series: {{ prev_st.name }}</a>
         {% endif %}
       </span>
       <span class="series-next">
         {% if next_idx < series_total %}
           {% assign next_st = series_stages[next_idx] %}
-          <a href="{{ site.url }}{{ site.baseurl }}{{ next_st.url }}">系列下一篇：{{ next_st.name }} →</a>
+          <a href="{{ site.url }}{{ site.baseurl }}{{ next_st.url }}">Next in series: {{ next_st.name }} →</a>
         {% else %}
-          <a href="{{ site.url }}{{ site.baseurl }}{{ series_stages[0].url }}">回到第一篇：开训准备 ↺</a>
+          <a href="{{ site.url }}{{ site.baseurl }}{{ series_stages[0].url }}">Back to Part 1: {{ series_stages[0].name }} ↺</a>
         {% endif %}
       </span>
     </div>
@@ -71,14 +71,14 @@ layout: default
   {% if page.previous.url %}
     <span class="prev" >
       <a href="{{ site.url }}{{ site.baseurl }}{{ page.previous.url }}">
-        {% if series_idx >= 0 %}← 全站上一篇：{{ page.previous.title }}{% else %}← prev{% endif %}
+        {% if series_idx >= 0 %}← Prev (site): {{ page.previous.title }}{% else %}← prev{% endif %}
       </a>
     </span>
   {% endif %}
   {% if page.next.url %}
     <span class="next" >
       <a href="{{ site.url }}{{ site.baseurl }}{{ page.next.url }}">
-        {% if series_idx >= 0 %}全站下一篇：{{ page.next.title }} →{% else %}next →{% endif %}
+        {% if series_idx >= 0 %}Next (site): {{ page.next.title }} →{% else %}next →{% endif %}
       </a>
     </span>
   {% endif %}

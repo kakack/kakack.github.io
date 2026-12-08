@@ -102,6 +102,7 @@ def run_real_transformers_test() -> None:
         additional_special_tokens=["<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>"],
         chat_template=template_src,
     )
+    assert tok.eos_token != TURN_TERMINATOR, "Template turn terminator must be tested distinct from tok.eos_token!"
 
     def train_encode(msgs, policy: str):
         # Training path: uses transformers apply_chat_template with return_assistant_tokens_mask=True
@@ -140,7 +141,7 @@ def run_real_transformers_test() -> None:
 
     decode_fn = lambda seq: tok.decode(seq, skip_special_tokens=False)
     _run_assertions(
-        tier=f"固定模板的部署路径集成测试 (transformers=={transformers.__version__}, 本地快照 {TEMPLATE_SNAPSHOT.name})",
+        tier=f"固定模板的部署路径集成测试 (transformers=={transformers.__version__}, 本地字节级 BPE + 改写模板 {TEMPLATE_SNAPSHOT.name})",
         train_encode=train_encode,
         deploy_render_prefix=deploy_render_prefix,
         decode_fn=decode_fn,
@@ -183,6 +184,7 @@ class _MockTokenizer:
 
 def run_mock_test() -> None:
     tok = _MockTokenizer()
+    assert tok.eos_token != TURN_TERMINATOR, "Template turn terminator must be tested distinct from tok.eos_token!"
 
     def train_encode(msgs, policy: str):
         # Training pipeline renderer: tracks template-defined assistant generation spans
@@ -229,6 +231,11 @@ def _run_assertions(tier, train_encode, deploy_render_prefix, decode_fn, broken_
     ex_all = train_encode(MSGS, "all_assistant")
     ex_last = train_encode(MSGS, "last_assistant")
 
+    # Labels must not be pre-shifted manually: every position is either -100 or equals input_ids[t]
+    assert all(l in (-100, i) for i, l in zip(ex_all["input_ids"], ex_all["labels"])), "Unaligned labels in all_assistant!"
+    assert all(l in (-100, i) for i, l in zip(ex_last["input_ids"], ex_last["labels"])), "Unaligned labels in last_assistant!"
+
+    # Sanity check against wiring bugs into <unk> (ByteLevel 256-byte alphabet prevents OOV by construction)
     if unk_token_id is not None:
         assert unk_token_id not in ex_all["input_ids"], "Unexpected <unk> token in training input_ids!"
         assert unk_token_id not in ex_last["input_ids"], "Unexpected <unk> token in last_assistant input_ids!"
@@ -253,15 +260,18 @@ def _run_assertions(tier, train_encode, deploy_render_prefix, decode_fn, broken_
 
     # Counterexample 1: extra newline ONLY in deployment template must fail alignment
     deploy_bad = deploy_render_prefix(MSGS[:-1], broken_deploy_template)
+    if unk_token_id is not None:
+        assert unk_token_id not in deploy_bad, "Unexpected <unk> token in broken deployment prefix!"
     assert ex_all["input_ids"][:last_ans_start] != deploy_bad, "Failed to catch extra newline in deployment!"
 
-    # Counterexample 2: truncation removing all supervised tokens -> detected & dropped (no NaN)
+    # Counterexample 2 (helper self-test): zero-supervision truncated sample detected & dropped before loss mean (prevents 0/0)
     trunc_ex = {"input_ids": ex_all["input_ids"][:20], "labels": ex_all["labels"][:20]}
     assert count_shifted_valid(trunc_ex["labels"]) == 0
     kept, dropped = drop_zero_supervision([ex_all, trunc_ex])
     assert len(kept) == 1 and dropped == 1
 
-    # Counterexample 3: packing two independent samples; deliberate cross-doc target leak fails, fixed mask passes
+    # Counterexample 3 (helper self-test): packing label boundary checker catches cross-doc target leak; fixed mask passes
+    # Note: block-diagonal attention masking is tested separately (Part 1 §4.14), not duplicated here.
     packed_doc_ids = [0] * len(ex_all["input_ids"]) + [1] * len(ex_last["input_ids"])
     boundary = len(ex_all["input_ids"])
     packed_labels_bad = list(ex_all["labels"]) + list(ex_last["labels"])
