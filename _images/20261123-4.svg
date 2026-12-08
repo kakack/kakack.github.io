@@ -1,132 +1,146 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title desc">
-  <title id="title">多轮长对话（Table 1）质量与 TTFT 对比（统一秒数轴）</title>
-  <desc id="desc">在统一的 0 到 16 秒横轴上展示 Qwen3-32B LOCOMO、Qwen3-30B-A3B LOCOMO 与 LongMemEval 的 TTFT 与质量分数，六种方法独立成条、颜色与图 5 一致。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">多轮长对话（Table 1）Score 与对数 TTFT 的 Pareto 权衡</title>
+  <desc id="desc">在统一的对数 TTFT 横轴（0.4–20 s）和统一 Score 纵轴（0.42–0.72）上展示 Table 1 三组实验的质量与首字延迟权衡。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}
       .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
-      .grid{fill:none;stroke:#141413;stroke-opacity:0.16;stroke-width:1.5;stroke-dasharray:5 5}
-      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:3}
-      .c-full{fill:#3D3D3A;stroke:#141413;stroke-width:2}
-      .c-hyb{fill:#D97757;stroke:#141413;stroke-width:2}
-      .c-nohyb{fill:#788C5D;stroke:#141413;stroke-width:2}
-      .c-cb{fill:#6A9BCC;stroke:#141413;stroke-width:2}
-      .c-epic{fill:#B8AFA3;stroke:#141413;stroke-width:2}
-      .c-naive{fill:#E6E2D8;stroke:#141413;stroke-width:2}
+      .grid{fill:none;stroke:#141413;stroke-opacity:0.15;stroke-width:1.4;stroke-dasharray:4 4}
+      .card{fill:#FAF9F5;stroke:#141413;stroke-width:2.5}
       .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:30px;fill:#141413}
-      .sub{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:19px;fill:#141413}
-      .grp{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413}
-      .ylab{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:end}
-      .val{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:18px;fill:#141413}
-      .valh{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:18px;fill:#D97757}
-      .tick{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:middle}
+      .sub{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:18px;fill:#141413;text-anchor:middle}
+      .leg{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413}
+      .tick{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:16px;fill:#141413;text-anchor:middle}
+      .ytick{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:16px;fill:#141413;text-anchor:end}
+      .ptlab{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:15px;fill:#141413}
+      .ptlabh{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:15px;fill:#D97757}
+      .axis{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:16px;fill:#141413;text-anchor:middle}
     </style>
   </defs>
-
-  <rect class="bg" width="1200" height="900"/>
-  <text class="title" x="36" y="48">多轮长对话（Table 1）：统一秒数轴下的 TTFT 与质量</text>
-  <path class="ink" d="M36 64L1164 64" stroke-width="2.5"/>
-  <text class="sub" x="36" y="96">8×RTX 4090 / vLLM v1 0.11.0 / Judge: GPT-5.1（横轴统一为 0–16 s，右侧标注 Score ｜ TTFT）</text>
-
-  <!-- Plot area: x=260 to x=900 (width=640px => 40px per second!) -->
-  <!-- Gridlines: 0s=260, 4s=420, 8s=580, 12s=740, 16s=900 -->
-  <line class="ink" x1="260" y1="120" x2="260" y2="824" stroke-width="2.5"/>
-  <line class="grid" x1="420" y1="120" x2="420" y2="824"/>
-  <line class="grid" x1="580" y1="120" x2="580" y2="824"/>
-  <line class="grid" x1="740" y1="120" x2="740" y2="824"/>
-  <line class="grid" x1="900" y1="120" x2="900" y2="824"/>
-  <line class="ink" x1="260" y1="824" x2="920" y2="824" stroke-width="2.5"/>
-
-  <text class="tick" x="260" y="858">0 s</text>
-  <text class="tick" x="420" y="858">4 s</text>
-  <text class="tick" x="580" y="858">8 s</text>
-  <text class="tick" x="740" y="858">12 s</text>
-  <text class="tick" x="900" y="858">16 s</text>
-
-  <!-- Group 1: Qwen3-32B · LOCOMO (y=134..326) -->
-  <text class="grp" x="272" y="142">Qwen3-32B · LOCOMO（TTFT 9.23 s → 0.87 s，10.6×）</text>
-
-  <text class="ylab" x="248" y="176">full recompute</text>
-  <rect class="c-full" x="260" y="158" width="369.2" height="22" rx="4"/>
-  <text class="val" x="640" y="176">0.68 ｜ 9.23 s</text>
-
-  <text class="ylab" x="248" y="206">CacheBlend</text>
-  <rect class="c-cb" x="260" y="188" width="52.8" height="22" rx="4"/>
-  <text class="val" x="324" y="206">0.60 ｜ 1.32 s</text>
-
-  <text class="ylab" x="248" y="236">SparseX (w/ hybrid)</text>
-  <rect class="c-hyb" x="260" y="218" width="34.8" height="22" rx="4"/>
-  <text class="valh" x="306" y="236">0.67 ｜ 0.87 s</text>
-
-  <text class="ylab" x="248" y="266">SparseX (w/o hybrid)</text>
-  <rect class="c-nohyb" x="260" y="248" width="26.4" height="22" rx="4"/>
-  <text class="val" x="298" y="266">0.64 ｜ 0.66 s</text>
-
-  <text class="ylab" x="248" y="296">EPIC</text>
-  <rect class="c-epic" x="260" y="278" width="23.6" height="22" rx="4"/>
-  <text class="val" x="295" y="296">0.55 ｜ 0.59 s</text>
-
-  <text class="ylab" x="248" y="326">naive reuse</text>
-  <rect class="c-naive" x="260" y="308" width="19.2" height="22" rx="4"/>
-  <text class="val" x="291" y="326">0.54 ｜ 0.48 s</text>
-
-  <!-- Divider -->
-  <line class="ink" x1="36" y1="346" x2="1164" y2="346" stroke-width="1.5" stroke-opacity="0.2"/>
-
-  <!-- Group 2: Qwen3-30B-A3B · LOCOMO (y=366..556) -->
-  <text class="grp" x="272" y="376">Qwen3-30B-A3B · LOCOMO（TTFT 7.32 s → 0.67 s，10.9×）</text>
-
-  <text class="ylab" x="248" y="410">full recompute</text>
-  <rect class="c-full" x="260" y="392" width="292.8" height="22" rx="4"/>
-  <text class="val" x="564" y="410">0.62 ｜ 7.32 s</text>
-
-  <text class="ylab" x="248" y="440">CacheBlend</text>
-  <rect class="c-cb" x="260" y="422" width="29.2" height="22" rx="4"/>
-  <text class="val" x="301" y="440">0.59 ｜ 0.73 s</text>
-
-  <text class="ylab" x="248" y="470">SparseX (w/ hybrid)</text>
-  <rect class="c-hyb" x="260" y="452" width="26.8" height="22" rx="4"/>
-  <text class="valh" x="298" y="470">0.61 ｜ 0.67 s</text>
-
-  <text class="ylab" x="248" y="500">SparseX (w/o hybrid)</text>
-  <rect class="c-nohyb" x="260" y="482" width="22.4" height="22" rx="4"/>
-  <text class="val" x="294" y="500">0.57 ｜ 0.56 s</text>
-
-  <text class="ylab" x="248" y="530">EPIC</text>
-  <rect class="c-epic" x="260" y="512" width="22.8" height="22" rx="4"/>
-  <text class="val" x="294" y="530">0.48 ｜ 0.57 s</text>
-
-  <text class="ylab" x="248" y="560">naive reuse</text>
-  <rect class="c-naive" x="260" y="542" width="22.0" height="22" rx="4"/>
-  <text class="val" x="294" y="560">0.44 ｜ 0.55 s</text>
-
-  <!-- Divider -->
-  <line class="ink" x1="36" y1="580" x2="1164" y2="580" stroke-width="1.5" stroke-opacity="0.2"/>
-
-  <!-- Group 3: Qwen3-30B-A3B · LongMemEval (y=600..780) -->
-  <text class="grp" x="272" y="610">Qwen3-30B-A3B · LongMemEval（TTFT 15.58 s → 2.13 s，7.3×）</text>
-
-  <text class="ylab" x="248" y="644">full recompute</text>
-  <rect class="c-full" x="260" y="626" width="623.2" height="22" rx="4"/>
-  <text class="val" x="895" y="644">0.56 ｜ 15.58 s</text>
-
-  <text class="ylab" x="248" y="674">CacheBlend</text>
-  <rect class="c-cb" x="260" y="656" width="99.2" height="22" rx="4"/>
-  <text class="val" x="371" y="674">0.50 ｜ 2.48 s</text>
-
-  <text class="ylab" x="248" y="704">SparseX (w/ hybrid)</text>
-  <rect class="c-hyb" x="260" y="686" width="85.2" height="22" rx="4"/>
-  <text class="valh" x="357" y="704">0.60 ｜ 2.13 s</text>
-
-  <text class="ylab" x="248" y="734">SparseX (w/o hybrid)</text>
-  <rect class="c-nohyb" x="260" y="716" width="46.0" height="22" rx="4"/>
-  <text class="val" x="318" y="734">0.56 ｜ 1.15 s</text>
-
-  <text class="ylab" x="248" y="764">EPIC</text>
-  <rect class="c-epic" x="260" y="746" width="43.6" height="22" rx="4"/>
-  <text class="val" x="315" y="764">0.53 ｜ 1.09 s</text>
-
-  <text class="ylab" x="248" y="794">naive reuse</text>
-  <rect class="c-naive" x="260" y="776" width="40.4" height="22" rx="4"/>
-  <text class="val" x="312" y="794">0.51 ｜ 1.01 s</text>
+  <rect class="bg" width="1200" height="560"/>
+  <text class="title" x="36" y="46">多轮长对话（Table 1）：质量与对数 TTFT 的 Pareto 权衡</text>
+  <path class="ink" d="M36 62L1164 62" stroke-width="2.5"/>
+  <circle cx="46" cy="92" r="9" fill="#E6E2D8" stroke="#141413" stroke-width="2.5"/>
+  <text class="leg" x="62" y="98">naive</text>
+  <circle cx="158" cy="92" r="9" fill="#B8AFA3" stroke="#141413" stroke-width="2.5"/>
+  <text class="leg" x="174" y="98">EPIC</text>
+  <circle cx="262" cy="92" r="9" fill="#6A9BCC" stroke="#141413" stroke-width="2.5"/>
+  <text class="leg" x="278" y="98">CacheBlend</text>
+  <circle cx="434" cy="92" r="9" fill="#788C5D" stroke="#141413" stroke-width="2.5"/>
+  <text class="leg" x="450" y="98">SparseX (w/o hybrid)</text>
+  <circle cx="694" cy="92" r="9" fill="#D97757" stroke="#141413" stroke-width="2.5"/>
+  <text class="leg" x="710" y="98">SparseX (w/ hybrid)</text>
+  <circle cx="946" cy="92" r="9" fill="#3D3D3A" stroke="#141413" stroke-width="2.5"/>
+  <text class="leg" x="962" y="98">full recompute</text>
+  <rect class="card" x="68" y="124" width="352" height="420" rx="14"/>
+  <text class="sub" x="242.0" y="156">Qwen3-32B · LOCOMO</text>
+  <line class="grid" x1="84" y1="446.2" x2="400" y2="446.2"/>
+  <text class="ytick" x="62" y="451.2">0.45</text>
+  <line class="grid" x1="84" y1="396.5" x2="400" y2="396.5"/>
+  <text class="ytick" x="62" y="401.5">0.50</text>
+  <line class="grid" x1="84" y1="346.9" x2="400" y2="346.9"/>
+  <text class="ytick" x="62" y="351.9">0.55</text>
+  <line class="grid" x1="84" y1="297.2" x2="400" y2="297.2"/>
+  <text class="ytick" x="62" y="302.2">0.60</text>
+  <line class="grid" x1="84" y1="247.5" x2="400" y2="247.5"/>
+  <text class="ytick" x="62" y="252.5">0.65</text>
+  <line class="grid" x1="84" y1="197.9" x2="400" y2="197.9"/>
+  <text class="ytick" x="62" y="202.9">0.70</text>
+  <line class="grid" x1="102.0" y1="178" x2="102.0" y2="476"/>
+  <text class="tick" x="102.0" y="500">0.5s</text>
+  <line class="grid" x1="158.0" y1="178" x2="158.0" y2="476"/>
+  <text class="tick" x="158.0" y="500">1s</text>
+  <line class="grid" x1="214.0" y1="178" x2="214.0" y2="476"/>
+  <text class="tick" x="214.0" y="500">2s</text>
+  <line class="grid" x1="288.0" y1="178" x2="288.0" y2="476"/>
+  <text class="tick" x="288.0" y="500">5s</text>
+  <line class="grid" x1="344.0" y1="178" x2="344.0" y2="476"/>
+  <text class="tick" x="344.0" y="500">10s</text>
+  <line class="grid" x1="382.0" y1="178" x2="382.0" y2="476"/>
+  <text class="tick" x="382.0" y="500">16s</text>
+  <line class="ink" x1="84" y1="178" x2="84" y2="476" stroke-width="2"/>
+  <line class="ink" x1="84" y1="476" x2="400" y2="476" stroke-width="2"/>
+  <text class="axis" x="242.0" y="528">TTFT (s，对数轴)</text>
+  <circle cx="337.5" cy="217.7" r="8.5" fill="#3D3D3A" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="325.5" y="201.7" text-anchor="end">0.68 (9.23s)</text>
+  <circle cx="146.8" cy="227.7" r="10" fill="#D97757" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlabh" x="160.8" y="213.7" text-anchor="start">0.67 (0.87s)</text>
+  <circle cx="124.5" cy="257.5" r="8.5" fill="#788C5D" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="138.5" y="267.5" text-anchor="start">0.64 (0.66s)</text>
+  <circle cx="180.4" cy="297.2" r="8.5" fill="#6A9BCC" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="194.4" y="303.2" text-anchor="start">0.60 (1.32s)</text>
+  <circle cx="115.4" cy="346.9" r="8.5" fill="#B8AFA3" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="129.4" y="340.9" text-anchor="start">0.55 (0.59s)</text>
+  <circle cx="98.7" cy="356.8" r="8.5" fill="#E6E2D8" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="112.7" y="376.8" text-anchor="start">0.54 (0.48s)</text>
+  <rect class="card" x="450" y="124" width="352" height="420" rx="14"/>
+  <text class="sub" x="624.0" y="156">Qwen3-30B-A3B · LOCOMO</text>
+  <line class="grid" x1="466" y1="446.2" x2="782" y2="446.2"/>
+  <line class="grid" x1="466" y1="396.5" x2="782" y2="396.5"/>
+  <line class="grid" x1="466" y1="346.9" x2="782" y2="346.9"/>
+  <line class="grid" x1="466" y1="297.2" x2="782" y2="297.2"/>
+  <line class="grid" x1="466" y1="247.5" x2="782" y2="247.5"/>
+  <line class="grid" x1="466" y1="197.9" x2="782" y2="197.9"/>
+  <line class="grid" x1="484.0" y1="178" x2="484.0" y2="476"/>
+  <text class="tick" x="484.0" y="500">0.5s</text>
+  <line class="grid" x1="540.0" y1="178" x2="540.0" y2="476"/>
+  <text class="tick" x="540.0" y="500">1s</text>
+  <line class="grid" x1="596.0" y1="178" x2="596.0" y2="476"/>
+  <text class="tick" x="596.0" y="500">2s</text>
+  <line class="grid" x1="670.0" y1="178" x2="670.0" y2="476"/>
+  <text class="tick" x="670.0" y="500">5s</text>
+  <line class="grid" x1="726.0" y1="178" x2="726.0" y2="476"/>
+  <text class="tick" x="726.0" y="500">10s</text>
+  <line class="grid" x1="764.0" y1="178" x2="764.0" y2="476"/>
+  <text class="tick" x="764.0" y="500">16s</text>
+  <line class="ink" x1="466" y1="178" x2="466" y2="476" stroke-width="2"/>
+  <line class="ink" x1="466" y1="476" x2="782" y2="476" stroke-width="2"/>
+  <text class="axis" x="624.0" y="528">TTFT (s，对数轴)</text>
+  <circle cx="700.8" cy="277.3" r="8.5" fill="#3D3D3A" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="720.0" y="256.0" text-anchor="end">0.62 (7.32s)</text>
+  <circle cx="507.7" cy="287.3" r="10" fill="#D97757" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlabh" x="521.7" y="273.3" text-anchor="start">0.61 (0.67s)</text>
+  <circle cx="514.6" cy="307.1" r="8.5" fill="#6A9BCC" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="528.6" y="313.1" text-anchor="start">0.59 (0.73s)</text>
+  <circle cx="493.2" cy="327.0" r="8.5" fill="#788C5D" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="507.2" y="349.0" text-anchor="start">0.57 (0.56s)</text>
+  <circle cx="494.6" cy="416.4" r="8.5" fill="#B8AFA3" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="508.6" y="412.4" text-anchor="start">0.48 (0.57s)</text>
+  <circle cx="491.7" cy="456.1" r="8.5" fill="#E6E2D8" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="505.7" y="464.1" text-anchor="start">0.44 (0.55s)</text>
+  <rect class="card" x="832" y="124" width="352" height="420" rx="14"/>
+  <text class="sub" x="1006.0" y="156">Qwen3-30B-A3B · LongMemEval</text>
+  <line class="grid" x1="848" y1="446.2" x2="1164" y2="446.2"/>
+  <line class="grid" x1="848" y1="396.5" x2="1164" y2="396.5"/>
+  <line class="grid" x1="848" y1="346.9" x2="1164" y2="346.9"/>
+  <line class="grid" x1="848" y1="297.2" x2="1164" y2="297.2"/>
+  <line class="grid" x1="848" y1="247.5" x2="1164" y2="247.5"/>
+  <line class="grid" x1="848" y1="197.9" x2="1164" y2="197.9"/>
+  <line class="grid" x1="866.0" y1="178" x2="866.0" y2="476"/>
+  <text class="tick" x="866.0" y="500">0.5s</text>
+  <line class="grid" x1="922.0" y1="178" x2="922.0" y2="476"/>
+  <text class="tick" x="922.0" y="500">1s</text>
+  <line class="grid" x1="978.0" y1="178" x2="978.0" y2="476"/>
+  <text class="tick" x="978.0" y="500">2s</text>
+  <line class="grid" x1="1052.0" y1="178" x2="1052.0" y2="476"/>
+  <text class="tick" x="1052.0" y="500">5s</text>
+  <line class="grid" x1="1108.0" y1="178" x2="1108.0" y2="476"/>
+  <text class="tick" x="1108.0" y="500">10s</text>
+  <line class="grid" x1="1146.0" y1="178" x2="1146.0" y2="476"/>
+  <text class="tick" x="1146.0" y="500">16s</text>
+  <line class="ink" x1="848" y1="178" x2="848" y2="476" stroke-width="2"/>
+  <line class="ink" x1="848" y1="476" x2="1164" y2="476" stroke-width="2"/>
+  <text class="axis" x="1006.0" y="528">TTFT (s，对数轴)</text>
+  <circle cx="1143.8" cy="336.9" r="8.5" fill="#3D3D3A" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="1156.0" y="366.0" text-anchor="end">0.56 (15.58s)</text>
+  <circle cx="983.1" cy="297.2" r="10" fill="#D97757" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlabh" x="997.1" y="285.2" text-anchor="start">0.60 (2.13s)</text>
+  <circle cx="933.3" cy="336.9" r="8.5" fill="#788C5D" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="947.3" y="324.9" text-anchor="start">0.56 (1.15s)</text>
+  <circle cx="929.0" cy="366.7" r="8.5" fill="#B8AFA3" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="943.0" y="372.7" text-anchor="start">0.53 (1.09s)</text>
+  <circle cx="922.8" cy="386.6" r="8.5" fill="#E6E2D8" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="888.0" y="416.0" text-anchor="start">0.51 (1.01s)</text>
+  <circle cx="995.4" cy="396.5" r="8.5" fill="#6A9BCC" stroke="#141413" stroke-width="2.5"/>
+  <text class="ptlab" x="1009.4" y="402.5" text-anchor="start">0.50 (2.48s)</text>
 </svg>

@@ -70,26 +70,26 @@
 
   <path class="flow" d="M870 285L906 285" marker-end="url(#arrow)"/>
   <text class="small" x="890" y="410">由下游 Query 发起，对布局变化更稳定；</text>
-  <text class="small" x="890" y="438">SparseX 将其推广为分布式 Sparse-Q。</text>
+  <text class="small" x="890" y="438">SparseX 将其推广为多处非复用段的 Sparse-Q。</text>
 
   <!-- Bottom: 3 Stages -->
   <rect class="ivory" x="36" y="490" width="1128" height="240" rx="18"/>
   <text class="headl" x="62" y="534">Full + Sparse 混合注意力的三阶段分工</text>
 
   <rect class="blue" x="62" y="558" width="326" height="144" rx="14"/>
-  <text class="on" x="225" y="594">早期层 (0 .. ℓ*-1)</text>
+  <text class="on" x="225" y="594">早期层 (0 .. boundary-1)</text>
   <text class="sw" x="225" y="630">全量稠密计算</text>
   <text class="sw" x="225" y="660">小模型 15–20% / 大模型 10–15%</text>
   <text class="sw" x="225" y="688">建立结构与粗略轮廓</text>
 
   <rect class="green" x="436" y="558" width="332" height="144" rx="14"/>
-  <text class="on" x="602" y="594">边界层 (Layer ℓ*)</text>
+  <text class="on" x="602" y="594">边界层 (Layer boundary)</text>
   <text class="sw" x="602" y="630">稠密 QKV 投影 + 一次打分</text>
   <text class="sw" x="602" y="660">随即裁剪 q, k, v 与 residual</text>
   <text class="sw" x="602" y="688">本层 Attn / MLP 已变稀疏</text>
 
   <rect class="orange" x="816" y="558" width="322" height="144" rx="14"/>
-  <text class="on" x="977" y="594">后期层 (ℓ*+1 .. L-1)</text>
+  <text class="on" x="977" y="594">后期层 (boundary+1 .. L-1)</text>
   <text class="sw" x="977" y="630">QKV、Attn、MLP 全稀疏</text>
   <text class="sw" x="977" y="660">仅算保留集合 R 的 token</text>
   <text class="sw" x="977" y="688">其余直读对齐缓存 KV</text>
