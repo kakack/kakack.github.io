@@ -66,9 +66,9 @@
 
   <!-- Branch A: Position -->
   <rect class="ivory" x="1028" y="432" width="720" height="132" rx="20"/>
-  <text class="label" x="1388" y="476">分数恢复 → 位置侧稀释了短程分辨率</text>
-  <text class="small" x="1388" y="510">指纹：回退集中在代码补全、多步算术等位置敏感任务，且随扩展比 s 增大</text>
-  <text class="small" x="1388" y="538">旋钮：缩小单步扩展跨度、采用分频段插值、核查 YaRN 温度项是否漏乘</text>
+  <text class="label" x="1388" y="476">分数恢复 → 线索：权重对推理位置配置敏感</text>
+  <text class="small" x="1388" y="510">不能单独证明训练回退全由 RoPE 引起，须配合同起点四分支对照拆清位置与数据</text>
+  <text class="small" x="1388" y="538">若确认位置分辨率代价：缩单步扩展跨度、分频段插值、核查 YaRN 温度项</text>
 
   <!-- Branch B: Data / Implicit Mixture Shift -->
   <rect class="blue" x="1028" y="606" width="720" height="150" rx="20"/>
@@ -82,5 +82,5 @@
   <path class="flow" d="M908 620C964 620 968 680 1028 680" marker-end="url(#arrow)"/>
   <text class="small" x="968" y="698">未恢复</text>
 
-  <text class="note" x="52" y="814">分阶段扩长不只是为了数值稳定，更为了在每个台阶上把位置分辨率代价与长文升采样的隐形分布偏移当场拆开。</text>
+  <text class="note" x="52" y="814">推理切回旧 RoPE 只是快速线索；真正把位置分辨率代价与长文升采样的隐形分布偏移拆干净，要靠同起点四分支受控对照。</text>
 </svg>

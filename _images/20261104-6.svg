@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 940" role="img" aria-labelledby="title desc">
+  <title id="title">同一馆藏查询请求下的三条对照轨迹：成功、策略失败与环境超时</title>
+  <desc id="desc">对比同一用户请求在本地只读查馆藏工具下的三条轨迹，区分模型策略错误、合法空结果与环境故障，并将它们划进不同失败桶。</desc>
+  <defs>
+    <style>
+      .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:4.5}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4.5}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:4.5}
+      .dash{fill:#FAF9F5;stroke:#141413;stroke-width:4;stroke-dasharray:9 8}
+      .panel{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
+      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:33px;fill:#141413}
+      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#141413}
+      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:17px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:17px;fill:#FAF9F5;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413;text-anchor:middle}
+      .sd{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#FAF9F5;text-anchor:middle}
+      .lsmall{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413}
+      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413}
+    </style>
+    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1800" height="940"/>
+  <text class="title" x="52" y="56">同一馆藏查询请求，三条对照轨迹：拆清模型、工具与环境责任</text>
+  <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
+
+  <rect class="blue" x="52" y="98" width="1696" height="58" rx="14"/>
+  <text class="on" x="900" y="133">固定用户请求：「帮我查馆里有没有《统计学习方法（第2版）》可借，告诉我分馆和索书号。」（只读工具 search_catalog）</text>
+
+  <!-- Trajectory A: Success -->
+  <rect class="panel" x="52" y="182" width="1696" height="196" rx="22"/>
+  <text class="head" x="84" y="218">轨迹 A · 成功恢复（reward = 1 ｜ terminated_by = final_answer）</text>
+  <rect class="ivory" x="84" y="240" width="290" height="84" rx="14"/>
+  <text class="label" x="229" y="274">动作 1（进 mask）</text><text class="small" x="229" y="302">搜「统计学习方法（第2版）」</text>
+  <rect class="blue" x="414" y="240" width="220" height="84" rx="14"/>
+  <text class="on" x="524" y="274">观察 1（只作条件）</text><text class="sd" x="524" y="302">hits: []（精确串未命中）</text>
+  <rect class="ivory" x="674" y="240" width="300" height="84" rx="14"/>
+  <text class="label" x="824" y="274">动作 2（进 mask）</text><text class="small" x="824" y="302">去括号改搜「统计学习方法」</text>
+  <rect class="blue" x="1014" y="240" width="280" height="84" rx="14"/>
+  <text class="on" x="1154" y="274">观察 2（只作条件）</text><text class="sd" x="1154" y="302">西区分馆 · TP181/L42 · 可借</text>
+  <rect class="green" x="1334" y="240" width="382" height="84" rx="14"/>
+  <text class="on" x="1525" y="274">终态验证通过（动作 3 答对）</text><text class="sd" x="1525" y="302">分馆、版次、索书号与可借状态全匹配</text>
+  <path class="flow" d="M374 282H414" marker-end="url(#arrow)"/>
+  <path class="flow" d="M634 282H674" marker-end="url(#arrow)"/>
+  <path class="flow" d="M974 282H1014" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1294 282H1334" marker-end="url(#arrow)"/>
+  <text class="lsmall" x="84" y="358">记账：全部动作按正优势强化；若用于 SFT 合成，完整保留「空命中 → 改写查询」的恢复步骤。</text>
+
+  <!-- Trajectory B: Policy failure -->
+  <rect class="panel" x="52" y="402" width="1696" height="196" rx="22"/>
+  <text class="head" x="84" y="438">轨迹 B · 策略失败：首查为空即错判无馆藏（reward = 0 ｜ terminated_by = final_answer）</text>
+  <rect class="ivory" x="84" y="460" width="290" height="84" rx="14"/>
+  <text class="label" x="229" y="494">动作 1（进 mask）</text><text class="small" x="229" y="522">搜「统计学习方法（第2版）」</text>
+  <rect class="blue" x="414" y="460" width="240" height="84" rx="14"/>
+  <text class="on" x="534" y="494">观察 1（合法空结果）</text><text class="sd" x="534" y="522">hits: []（非「全馆无此书」）</text>
+  <rect class="ivory" x="694" y="460" width="340" height="84" rx="14"/>
+  <text class="label" x="864" y="494">动作 2（进 mask）</text><text class="small" x="864" y="522">未改查，直接答「馆内暂无此书」</text>
+  <rect class="orange" x="1074" y="460" width="642" height="84" rx="14"/>
+  <text class="on" x="1395" y="494">失败桶：模型策略错（计入模型成功率分母）</text><text class="sd" x="1395" y="522">单凭终局 0 分无法唯一判定哪一轮出错；是否收负权重取决于优势 R−b</text>
+  <path class="flow" d="M374 502H414" marker-end="url(#arrow)"/>
+  <path class="flow" d="M654 502H694" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1034 502H1074" marker-end="url(#arrow)"/>
+  <text class="lsmall" x="84" y="578">归因与修法：工具返回正常、错在未做查询改写 → 补 SFT 恢复轨迹或改工具说明（提示去标点重试），不是修沙箱。</text>
+
+  <!-- Trajectory C: Environment timeout -->
+  <rect class="dash" x="52" y="622" width="1696" height="196" rx="22"/>
+  <text class="head" x="84" y="658">轨迹 C · 环境故障对照：工具调用超时（不产生策略梯度 ｜ terminated_by = tool_timeout）</text>
+  <rect class="ivory" x="84" y="680" width="290" height="84" rx="14"/>
+  <text class="label" x="229" y="714">动作 1（合法调用）</text><text class="small" x="229" y="742">搜「统计学习方法」</text>
+  <rect class="blue" x="414" y="680" width="290" height="84" rx="14"/>
+  <text class="on" x="559" y="714">观察 1（环境异常）</text><text class="sd" x="559" y="742">TIMEOUT (5000 ms)</text>
+  <rect class="ivory" x="744" y="680" width="972" height="84" rx="14"/>
+  <text class="label" x="1230" y="714">失败桶：环境不可用（从模型成功率分母剔除，保留在端到端成功率分母）</text><text class="small" x="1230" y="742">训练侧不得把环境崩溃的 0 记成策略负梯度；先修服务稳定性与超时配置</text>
+  <path class="flow" d="M374 722H414" marker-end="url(#arrow)"/>
+  <path class="flow" d="M704 722H744" marker-end="url(#arrow)"/>
+  <text class="lsmall" x="84" y="798">三桶分立：空结果（合法观察）≠ 参数无效（模型格式错）≠ 环境超时（系统故障）；合并成一个失败率会直接掩盖真因。</text>
+
+  <text class="note" x="52" y="866">实线表示交互推进顺序。三条轨迹均需将 tool_schema_version、terminated_by 与完整观察原样落盘，才能在成功率变化时分清模型与环境责任。</text>
+  <text class="note" x="52" y="898">注：本图为教学示例，展示单比特终端奖励的信用分配局限与三类失败桶的拆分口径。</text>
+</svg>

@@ -34,18 +34,51 @@ layout: default
   {% include gitalk.html %}
 </article>
 
-<div class="pagination">
+{% assign series_stages = site.data.home.stages %}
+{% assign series_idx = -1 %}
+{% for st in series_stages %}
+  {% if st.url == page.url %}
+    {% assign series_idx = forloop.index0 %}
+  {% endif %}
+{% endfor %}
+
+{% if series_idx >= 0 %}
+  {% assign prev_idx = series_idx | minus: 1 %}
+  {% assign next_idx = series_idx | plus: 1 %}
+  {% assign series_total = series_stages | size %}
+  <nav class="series-nav" aria-label="系列导航">
+    <div class="series-nav-header">《大模型是怎么炼成的》系列（{{ series_idx | plus: 1 }} / {{ series_total }}）</div>
+    <div class="series-nav-links">
+      <span class="series-prev">
+        {% if prev_idx >= 0 %}
+          {% assign prev_st = series_stages[prev_idx] %}
+          <a href="{{ site.url }}{{ site.baseurl }}{{ prev_st.url }}">← 系列上一篇：{{ prev_st.name }}</a>
+        {% endif %}
+      </span>
+      <span class="series-next">
+        {% if next_idx < series_total %}
+          {% assign next_st = series_stages[next_idx] %}
+          <a href="{{ site.url }}{{ site.baseurl }}{{ next_st.url }}">系列下一篇：{{ next_st.name }} →</a>
+        {% else %}
+          <a href="{{ site.url }}{{ site.baseurl }}{{ series_stages[0].url }}">回到第一篇：开训准备 ↺</a>
+        {% endif %}
+      </span>
+    </div>
+  </nav>
+{% endif %}
+
+<div class="pagination{% if series_idx >= 0 %} pagination-site{% endif %}">
   {% if page.previous.url %}
     <span class="prev" >
       <a href="{{ site.url }}{{ site.baseurl }}{{ page.previous.url }}">
-        ← prev
+        {% if series_idx >= 0 %}← 全站上一篇：{{ page.previous.title }}{% else %}← prev{% endif %}
       </a>
     </span>
   {% endif %}
   {% if page.next.url %}
     <span class="next" >
       <a href="{{ site.url }}{{ site.baseurl }}{{ page.next.url }}">
-        next →
+        {% if series_idx >= 0 %}全站下一篇：{{ page.next.title }} →{% else %}next →{% endif %}
       </a>
     </span>
   {% endif %}

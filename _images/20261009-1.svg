@@ -31,13 +31,13 @@
   <rect class="orange" x="52" y="320" width="250" height="110" rx="18"/>
   <text class="on" x="177" y="364">Actor</text><text class="sd" x="177" y="394">采样，可训练</text>
   <rect class="blue" x="390" y="320" width="240" height="110" rx="18"/>
-  <text class="on" x="510" y="364">一批 rollout</text><text class="sd" x="510" y="394">带对数概率</text>
+  <text class="on" x="510" y="364">一批 rollout</text><text class="sd" x="510" y="394">记下旧策略 π_old 的 logp</text>
   <path class="flow" d="M302 375H390" marker-end="url(#arrow)"/>
 
   <rect class="blue" x="740" y="180" width="300" height="96" rx="16"/>
   <text class="on" x="890" y="222">Reward model</text><text class="sd" x="890" y="250">打分，冻结</text>
   <rect class="blue" x="740" y="327" width="300" height="96" rx="16"/>
-  <text class="on" x="890" y="369">Reference</text><text class="sd" x="890" y="397">KL，冻结</text>
+  <text class="on" x="890" y="369">Reference (π_ref)</text><text class="sd" x="890" y="397">漂移参照 KL，全程冻结</text>
   <rect class="blue" x="740" y="474" width="300" height="96" rx="16"/>
   <text class="on" x="890" y="516">Critic</text><text class="sd" x="890" y="544">估值，可训练</text>
   <text class="small" x="890" y="596">Critic 由价值损失单独更新</text>
@@ -48,7 +48,7 @@
 
   <rect class="ivory" x="1180" y="327" width="340" height="96" rx="16"/>
   <text class="label" x="1350" y="369">优势与回报</text>
-  <text class="small" x="1350" y="397">KL 折进奖励，再进 PPO 裁剪</text>
+  <text class="small" x="1350" y="397">优势作权重，比值分母用 π_old</text>
   <path class="flow" d="M1040 228C1110 228 1110 355 1180 355" marker-end="url(#arrow)"/>
   <path class="flow" d="M1040 375H1180" marker-end="url(#arrow)"/>
   <path class="flow" d="M1040 522C1110 522 1110 395 1180 395" marker-end="url(#arrow)"/>
@@ -77,5 +77,5 @@
   <path class="flow" d="M1040 975H1180" marker-end="url(#arrow)"/>
   <path class="grad" d="M1350 1023C1350 1272 177 1272 177 1030" marker-end="url(#arrow)"/>
 
-  <text class="note" x="52" y="1286">实线是主流程，虚线表示反馈（梯度），与第二篇图 1 一致。可训练与冻结写在节点文字里；上排虚线只画策略梯度，Critic 由价值损失单独更新。</text>
+  <text class="note" x="52" y="1286">实线是前向/数据流，虚线是反向传播梯度。PPO 里 π_old（本批采样快照）提供重要性比的分母，π_ref（冻结 SFT）提供 KL 参照；RM 与 Reference 均不接收策略梯度。</text>
 </svg>

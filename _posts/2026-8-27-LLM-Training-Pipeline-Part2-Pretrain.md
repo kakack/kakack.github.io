@@ -13,7 +13,7 @@ pinned: false
 
 第一篇交过来的输入已经定死：冻结的 tokenizer、定好配比的 mixture 与训练/验证切片、写死序列边界的 packed sequence、可重放的 sample order，以及能指回具体批次和文档的 manifest。从这一步起，优化器才第一次看到 token。
 
-预训练在做的事很窄。给定上下文 $$x_{\lt t}$$，模型输出词表上的分布，训练最小化下一个 token 的负对数似然。它不负责「变成助手」，也不负责证明某个架构先进。本篇要回答的是：这个目标在一个 step 里怎么流动，Scaling Laws 到底替你决定了什么，Dense 和 MoE 改变的是哪一种梯度，学习率日程为什么会卡住后面的数据实验，以及 loss 突然跳起来时，该看哪个信号、动哪个旋钮。
+预训练在做的事很窄。读到截至位置 $$t$$ 的上下文 $$x_{\le t}$$ 后，模型在位置 $$t$$ 输出词表上的分布，预测下一个 token $$x_{t+1}$$，训练最小化下一个 token 的负对数似然。它不负责「变成助手」，也不负责证明某个架构先进。本篇要回答的是：这个目标在一个 step 里怎么流动，Scaling Laws 到底替你决定了什么，Dense 和 MoE 改变的是哪一种梯度，学习率日程为什么会卡住后面的数据实验，以及 loss 突然跳起来时，该看哪个信号、动哪个旋钮。
 
 分布式切分不在这里重讲。[《并行策略到底在切什么》](/What-Each-Parallelism-Actually-Shards/)已经按张量形状拆过显存。本篇只在精度和 spike 碰到那些张量时引用它。
 
@@ -44,24 +44,50 @@ z = W_{\mathrm{head}} h_L
 $$
 
 $$
-\mathcal{L} = -\frac{1}{\lvert\mathcal{T}\rvert}\sum_{t \in \mathcal{T}} \log \bigl[\mathrm{softmax}(z_t)\bigr]_{x_t}
+\mathcal{L} = -\frac{1}{\lvert\mathcal{T}\rvert}\sum_{t \in \mathcal{T}} \log \bigl[\mathrm{softmax}(z_t)\bigr]_{x_{t+1}}
 $$
 
-其中 $$\mathcal{T}$$ 是参与 loss 的位置。预训练里通常是几乎全部 token；packing 时文档边界是否断开，第一篇已经要求在样本格式里定死，这里不能再临时改。PaLM 明确不用 label smoothing，loss 就是平均对数概率，外加后面会讲的 z-loss。
+这里统一采用显式 causal shift 记法：位置 $$t$$ 的隐藏状态已读到 $$x_{\le t}$$，输出的 logit $$z_t$$ 预测的是下一个 token $$x_{t+1}$$（若按目标位记，也可写成 $$z_{t-1}$$ 预测 $$x_t$$；两种记法等价，但图、公式与代码必须守住同一套口径，第四篇也会沿用这一约定）。$$\mathcal{T}$$ 是 shift 之后实际参与交叉熵的位置集合——对长度为 $$S$$ 的序列，有效预测位最多只有 $$S-1$$ 个，预训练里通常是其中除 padding 与跨文档首 token 之外的全部位置；packing 时文档边界是否断开，第一篇已经要求在样本格式里定死，这里不能再临时改。PaLM 明确不用 label smoothing，loss 就是平均对数概率，外加后面会讲的 z-loss。
 
-### 1.2 分母
+### 1.2 分母，以及多卡 DDP 里的梯度缩放
 
-这个平均的分母会直接改变第六节的诊断信号。token-mean 按有效 token 数平均；sequence-mean 先在每条序列里平均，再在 batch 上平均，短序列里每个 token 的梯度更大。梯度累积时，不要对每个 micro-batch 先做 mean 再把 loss 相加，否则有效 token 少的那一份会被放大。正确的写法是把各 micro-batch 的 token loss 之和累加起来，最后除以全局有效 token 数。日志里的 grad norm 必须和这个归一口径记在一起，否则尖峰可能只是分母变了。
+这个平均的分母会直接改变第六节的诊断信号。token-mean 按 shift 后有效目标 token 数平均；sequence-mean 先在每条序列里平均，再在 batch 上平均，短序列里每个 token 的梯度更大。梯度累积时，不要对每个 micro-batch 先做 mean 再把 loss 相加，否则有效目标少的那一份会被放大。正确的写法是把各 micro-batch 的 token loss 之和累加起来，最后除以全局有效目标数。日志里的 grad norm 必须和这个归一口径记在一起，否则尖峰可能只是分母变了。
 
-把梯度累积的 $$K$$ 个 micro-batch 和数据并行的 $$R$$ 个 rank 都写出来。记第 $$k$$ 个 micro-batch 在第 $$r$$ 个 rank 上的 token 损失之和为 $$S_{k,r}$$，有效 token 数为 $$n_{k,r}$$，一次更新用的损失是
+把梯度累积的 $$K$$ 个 micro-batch 和数据并行的 $$R$$ 个 rank 都写出来。记第 $$k$$ 个 micro-batch 在第 $$r$$ 个 rank 上 shift 后的 token 损失之和为 $$S_{k,r}$$，有效目标数为 $$n_{k,r}$$，全局有效目标总数记为 $$N = \sum_{k=1}^{K}\sum_{r=1}^{R} n_{k,r}$$。一次参数更新对应的全局损失是
 
 $$
-\mathcal{L} = \frac{\sum_{k=1}^{K}\sum_{r=1}^{R} S_{k,r}}{\sum_{k=1}^{K}\sum_{r=1}^{R} n_{k,r}}
+\mathcal{L} = \frac{1}{N}\sum_{k=1}^{K}\sum_{r=1}^{R} S_{k,r}
 $$
 
-分子分母都要跨 rank、跨 micro-batch 求和之后再相除。实现上有一个省事的地方：有效 token 数只取决于 labels，前向之前就能数出来。先把这一步更新要用的全部 $$n_{k,r}$$ 数完，做一次 all-reduce 得到全局分母，之后每个 micro-batch 用「本地损失之和除以全局分母」做反向，梯度自然累加成上式。
+分子分母都要跨 rank、跨 micro-batch 求和之后再相除。落到分布式实现时，有一个极容易漏掉的因子：**PyTorch 默认的 `DistributedDataParallel`（DDP）在反向同步梯度时，会对 $$R$$ 个 rank 上的梯度取平均（即除以 $$R$$）**（见 [PyTorch DDP 文档](https://docs.pytorch.org/docs/2.9/generated/torch.nn.parallel.DistributedDataParallel.html)）。
 
-常见的错法是每个 rank、每个 micro-batch 各自先取平均，再对这些平均值取平均。算术：两个 micro-batch，一个有 4000 个有效 token，一个因为序列断尾只有 400 个，各自平均再合并，后者每个 token 的权重是前者的 10 倍。预训练里序列多数是满的，这个偏差通常很小；最后一个不满的 batch、长度分桶之后的短序列桶、以及第四篇 mask 之后的 SFT，是它变大的地方。
+假设这一步已经跨 rank、跨累积步提前 `all_reduce` 出了全局有效目标数 $$N$$（只需看 `labels[:, 1:] != -100`，前向之前即可算完）。在默认 DDP 且训练框架未做额外缩放时，每个 rank 在第 $$k$$ 个累积步反向传播的标量必须是
+
+$$
+\tilde{\mathcal{L}}_{k,r} = \frac{R \cdot S_{k,r}}{N}
+$$
+
+前 $$K-1$$ 个累积步可在 `model.no_sync()` 下本地累加，最后一步由 DDP 对 $$R$$ 个 rank 的梯度做平均，乘上去的 $$R$$ 与 DDP 的除以 $$R$$ 正好消掉，最终每个参数收到的梯度严格等于 $$\nabla_\theta\mathcal{L}$$。反过来，**如果所用框架或自定义通信钩子已经替你处理了 $$R$$ 或累积步数 $$K$$，就不能再重复乘或除一次**。
+
+最直接的验收方法不是盯打印出来的 `loss`，而是检验梯度本身：固定随机种子，构造有效目标数分别为 `12` 和 `3` 的两个分片，以单进程拼接后的全局 token-mean 梯度为基准，核对按 $$R\cdot S_{k,r}/N$$ 同步平均后与基准一致，而「各 rank 先 mean 再平均」明显偏离。下面保留核心逻辑片段；可从仓库根目录独立运行的完整脚本见 [scripts/verify_ddp_token_mean.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_ddp_token_mean.py)：
+
+```python
+# 核心归一口径（完整可运行脚本见 scripts/verify_ddp_token_mean.py，含固定种子数据初始化）
+_, N_all, g_all = grad_sum(W, X0 + X1, y0 + y1)      # 单进程拼接基准，全局有效目标 N=15
+_, n0, g0 = grad_sum(W, X0, y0)                      # rank 0: 12 个有效目标
+_, n1, g1 = grad_sum(W, X1, y1)                      # rank 1:  3 个有效目标（其余 -100）
+N, R = n0 + n1, 2
+g_ddp_ok  = ((R * g0 / N) + (R * g1 / N)) / R        # 默认 DDP 1/R 平均：与 g_all / N 一致
+g_ddp_bad = ((g0 / n0) + (g1 / n1)) / R              # 错法：各卡先 mean 再平均，短卡被放大
+```
+
+从仓库根目录执行（注意区分测试层级）：
+- **归一化等价性测试（仅需 Python ≥ 3.10 标准库，手工模拟 DDP 的 `1/R` 平均）**：`python3 scripts/verify_ddp_token_mean.py`；
+- **真实两进程 CPU Gloo DDP 实测（需 `torch >= 2.1`，无需 GPU）**：`python3 scripts/verify_ddp_token_mean.py --real-ddp`。
+
+两者在浮点误差内一致，归一口径才算过关；第一篇与第四篇都引用这一份口径。
+
+常见的错法是每个 rank、每个 micro-batch 各自先取平均，再对这些平均值取平均。算术：两个 micro-batch，一个有 4000 个有效目标，一个因为序列断尾只有 400 个，各自平均再合并，后者每个 token 的权重是前者的 10 倍。预训练里序列多数是满的，这个偏差通常很小；最后一个不满的 batch、长度分桶之后的短序列桶、以及第四篇 mask 之后的 SFT，是它变大的地方。
 
 ### 1.3 反向与常驻状态
 
@@ -281,6 +307,23 @@ FP8 只有 8 位，能表示的动态范围很窄。量化之前要先除以一�
 
 *图 7：DeepSeek-V3 的混合精度边界。实线是前向计算与权重写回，虚线是回传给常驻高精度状态的梯度。左框三个线性层 GEMM 使用细粒度分块缩放的 FP8 输入并抬回高精度累加；右框敏感算子以及常驻的 FP32 master weight、权重梯度存储和 AdamW 状态保持高精度。*
 
+### 5.5 每十亿有效训练 token 的账单
+
+单看公式 $$C \approx 6ND$$ 或硬件标称的 FP8 峰值算力，常会出现「理论上 FLOPs 更低、实际墙钟却没有更快」的反差。把同一笔 **1B 有效训练 token**（即 10 亿个 shift 后真实产生交叉熵的目标 token）的成本摊开记账，差距马上显形。下面给出一张**记账模板（算式与待填字段，无公开实测日志时不编造数字）**：
+
+| 账目项 | 怎么算 / 从哪读 | 配方 A（例：Dense BF16） | 配方 B（例：MoE FP8） |
+|---|---|---|---|
+| 总参数 / 每 token 激活参数 | 模型配置（MoE 必须分开报） | N_total = N_act | N_total 与 N_act 分列 |
+| 理论训练 FLOPs（每 1B 有效 token） | 约 6 · N_act × 10⁹（不含长序列 S² 项） | 待填 | 待填 |
+| 空填充与截断浪费占比 | 1 − (有效目标 token ÷ 前向总 token)（来自 packing 统计） | 待填 | 待填 |
+| Activation 重算比例 | 开启 checkpointing 后额外前向占比 | 待填 | 待填 |
+| 通信与负载失衡占比 | DP all-reduce、TP、以及 MoE all-to-all / 拖尾等待（参见[并行策略文章](/What-Each-Parallelism-Actually-Shards/)） | 待填 | 待填 |
+| Checkpoint 写盘与验证停顿 | 写盘阻塞时间占总墙钟比例 | 待填 | 待填 |
+| 实测有效吞吐（tokens / s / GPU） | 实测有效目标 token ÷（总卡数 × 墙钟秒数） | 待填 | 待填 |
+| **每 1B 有效 token 实付卡时** | 10⁹ ÷（实测有效吞吐 × 3600） | 待填 | 待填 |
+
+真正该拿去比预算的是最后一行「实付卡时」，而不是第二行的理论 FLOPs。MoE 按激活参数算理论计算量小得多，但一旦跨节点 all-to-all 通信或路由负载不均把 GPU 卡在同步等待上，或者激活重算与未打满的 padding 吃掉有效吞吐，理论上的算力优势就会在墙钟里消失；FP8 也同理，只有当 GEMM 占主导、细粒度缩放与通信开销不反噬时，端到端吞吐才会兑现。
+
 ---
 
 ## 六、Loss spike：先分类，再动旋钮
@@ -296,26 +339,39 @@ Loss spike 指的是 loss 在很少的 step 内明显跳起。它可能在几十
 
 *图 8：上面两条分叉回答「要不要动数据和 checkpoint」。下面四格回答「信号已经指向某一层时，旋钮是哪一个」。梯度裁剪和降低学习率是围栏，放在诊断之后。*
 
-### 6.1 重放实验，决定你动的是数据还是状态
+### 6.1 重放实验：同一次尖峰，怎样决定隔离数据还是回滚
 
-先看这次跳变是否自行恢复，以及 grad norm、attention logit、$$\log Z$$ 是否仍然有界。若都有界，记下 step 和数据 ID 即可，不要为了一次尖峰改五个超参。
+先把「公开报告里已经发生过的事实」和「本篇设计的重放规程」明确分栏，避免把工程规程归给论文：
 
-若没有恢复，用更早的 checkpoint 重放同一批数据：
+| 分栏 | 内容 |
+|---|---|
+| **公开报告事实** | PaLM 540B：约 20 次 spike，从 spike 前约 100 步 checkpoint 回滚并跳过约 200–500 batch；拿更早 checkpoint 重训同一批数据未复现（状态×数据交互）。GLM-130B：FP16 下 embedding 梯度范数先跳、loss 后塌，反向对 embedding 梯度乘 0.1 稳住。 |
+| **本文重放规程（工程设计）** | 用下方 2×2「状态 × 数据」矩阵做受控重放，固定精度与随机性设置，再决定是回滚跳过、调数值旋钮，还是隔离样本回写第一篇 sidecar。 |
 
-- **不复现**：按 PaLM 的办法回滚大约 100 step，并跳过覆盖 spike 前后的那一段 batch。这不能证明数据干净，只证明「这个状态加上这批数据」才炸。checkpoint 间隔必须短于这个回滚窗口；只存每 1000 step 一份，这个办法就不存在。
-- **在多个更早的状态上都复现**：才把文档隔离出去。第一篇的 manifest 在这里才用得上。只把 step 号跳过、不记下文档，下一次同样的页面还会进来。
+动手重放前，先看两道前置判断：这次跳变有没有在几十步内自行恢复，以及 1.4 节的五项领先信号（`global_grad_norm`、`emb_grad_norm`、`max_attn_logit`、`output_log_z`、`n_valid_tokens`）是否仍然有界。若自行恢复且全部有界，记下 step 与 `batch_digest` 即可，不要为了一次尖峰改五个超参。
+
+若没有恢复，或者走向 NaN，就按下面的 **2×2 状态 × 数据矩阵**做受控重放。**关键前提是完整恢复而不只是加载权重**：必须同时恢复模型权重、AdamW 优化器一二阶矩、学习率日程步数、数据游标与采样顺序、各卡 RNG 随机状态，以及适用的精度状态（如 FP8 缩放统计）；并且保持并行拓扑、精度与确定性设置不变。每次重放统一记录 `batch_digest`/文档 ID、裁剪前梯度范数、`max_attn_logit`、输出 $$\log Z$$ 与首次出现异常的层号。
+
+| | 可疑 batch（由 manifest 按 step 反查） | 同形状对照 batch（相同有效目标数与序列长度） |
+|---|---|---|
+| **尖峰前状态**（紧邻 spike 前的完整 checkpoint） | **格 A（基准复现）**：确认在原状态下能否复现；若换机器或换集合通信实现后不再 NaN，先查硬件、通信与 FP8 累加 | **格 B（换数据验状态）**：若对照 batch 也炸，说明问题已蓄积在权重/优化器状态里，按首发异常层去动 6.2 节对应旋钮 |
+| **更早状态**（早于 spike 约 100 步或更早的完整 checkpoint） | **格 C（换状态验数据）**：若格 A 炸而格 C 不炸，指向「状态 × 数据」交互；若跨多个更早状态都复现，构成隔离并审计样本的理由 | **格 D（阴性对照）**：预期全程平稳；若格 D 也异常，说明重放环境、代码或配置本身已漂移，前三个格子的结论全部作废 |
+
+![Loss Spike 的 2×2 重放矩阵：状态 × 数据](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-9.png)
+
+*图 9：2×2 重放矩阵。顶部蓝框列出完整恢复前提，四格按「状态 × 数据」拆开根因，虚线框为守住实验有效性的阴性基线对照。*
+
+读这张四格表要守住三条克制边界：
+
+1. **只在格 A 复现（B、C、D 正常）**：优先按状态与样本的交互处理——参照 PaLM 从更早 checkpoint 回滚并跳过覆盖 spike 前后的那一段 batch。这要求 **checkpoint 保存间隔必须短于回滚窗口**；每 1000 步才存一次，就拿不出可用的回滚点。
+2. **格 A 与格 C 均复现（B、D 正常）**：这是**隔离这批样本并做内容审计的充分理由**，但**不是宣判该文档必然有错**——有时只是合法的极端长数字串、罕见 Unicode 或特殊代码结构碰到了当前 tokenizer/精度边界。通过第一篇 manifest 反查出具体 `doc_id`，写入 sidecar 隔离区并抽检原文，而不要只跳过 step 号（只跳 step 号，下一轮 shuffle 同样的页面还会进来）。
+3. **单次不复现不能证明数据干净**：如果格 A 在某次重放里没再触发，只说明在当前状态、通信归约顺序或随机状态下未触发，不能把这批数据直接打上「已证实无害」的标签；同样，格 A、B 同时复现时，不要去删无辜文档，立刻转向下一节的三个数值旋钮。
 
 ### 6.2 三个数值旋钮，对应三种不同的爆炸
 
-**Embedding 梯度先于 loss 跳。** GLM 的实现等价于：前向仍输出原来的 embedding，反传梯度乘 $$\alpha$$（他们用 0.1）。
+**Embedding 梯度先于 loss 跳。** GLM 的实现等价于：前向仍输出原来的 embedding，反传梯度乘 $$\alpha$$（他们用 0.1）；在 PyTorch 里只需写成 `emb * alpha + emb.detach() * (1.0 - alpha)`。
 
-```python
-def embedding_grad_shrink(emb, alpha=0.1):
-    # 前向值不变；autograd 把 dL/d(emb) 乘上 alpha
-    return emb * alpha + emb.detach() * (1.0 - alpha)
-```
-
-给 embedding 单独一个更小的学习率，是同一意图的另一种写法。不要把它和「整个模型降学习率」混成一步。
+注意「缩小 embedding 梯度」与「给 embedding 参数组单独设更小的学习率」是**两种不同的干预**，不要混成一件事。在 AdamW 下，直接把梯度乘 $$\alpha$$ 会同时缩放写入优化器的一阶矩 $$m_t$$ 和二阶矩 $$v_t$$（当 $$\epsilon$$ 不可忽略或处在历史二阶矩尚未衰减完的过渡步时，实际更新量并不保证按 $$\alpha$$ 同比例缩小，且会改变 embedding 相对全局梯度裁剪的占比）；而单独调低该参数组的学习率则是按固定比例直接缩步长，不改变梯度进入二阶矩的尺度。两者都不要与「整个模型降学习率」混成一步。
 
 **Attention logit 先炸。** 分数是
 
@@ -351,13 +407,7 @@ $$
 \mathcal{L}_z = 10^{-4} \, \mathbb{E}\!\left[\log^{2} Z\right]
 $$
 
-它惩罚的是 LM head 的尺度，不是 attention。系数 $$10^{-4}$$ 是 PaLM 的选择；换一个模型和词表，这个数要跟着 $$\log Z$$ 的尺度重扫。
-
-```python
-def z_loss(logits, coef=1e-4):
-    log_z = torch.logsumexp(logits.float(), dim=-1)
-    return coef * log_z.square().mean()
-```
+它惩罚的是 LM head 的尺度，不是 attention；在 PyTorch 里即 `coef * torch.logsumexp(logits.float(), dim=-1).square().mean()`。系数 $$10^{-4}$$ 是 PaLM 的选择；换一个模型和词表，这个数要跟着 $$\log Z$$ 的尺度重扫。
 
 ### 6.3 不要先做的两件事
 
@@ -383,7 +433,7 @@ DeepSeek-V3 是 MoE、FP8 GEMM、常数学习率平台、bias 式负载均衡，
 
 预训练结束时，模型会续写，还不会按问题回答。问「法国的首都是哪里」，续写「德国的首都是哪里」对语言建模完全合理。SFT 才开始改这个条件，那是第四篇，不是第三篇。
 
-留在工程台账上的只有几条硬边界：主监督仍是全部有效 token 上的负对数似然，MoE 的 bias 调节和 MTP 损失都要单独记账，梯度累积先求和再除以全局有效 token 数；Scaling 选的是这笔训练 FLOPs 下的参数和 token 搭配，小尺寸训过 compute-optimal 是替线上推理省钱，MoE 不能把 671B 总参数直接丢上稠密的 Chinchilla 轴；学习率一旦进入衰减，数据改动和日程改动就缠在一起，常数平台的价值是把这个决定往后推；Loss spike 先拿更早的 checkpoint 重放同一批数据——不复现就回滚并跳过那段 batch，跨状态都复现才回 manifest 隔离文档，embedding 梯度、attention logit 和 $$\log Z$$ 分别对应三个不同旋钮。
+留在工程台账上的只有几条硬边界：主监督仍是 shift 后全部有效目标位置（$$z_t \to x_{t+1}$$）上的负对数似然，MoE 的 bias 调节和 MTP 损失都要单独记账，分布式梯度累积须按全局有效目标数 $$N$$ 归一（默认 PyTorch DDP 跨 $$R$$ 卡平均梯度时回传 $$R\cdot S_{k,r}/N$$，若框架已补偿则不得重复乘除）；Scaling 选的是这笔训练 FLOPs 下的参数和 token 搭配，小尺寸训过 compute-optimal 是替线上推理省钱，MoE 不能把 671B 总参数直接丢上稠密的 Chinchilla 轴；学习率一旦进入衰减，数据改动和日程改动就缠在一起，常数平台的价值是把这个决定往后推；Loss spike 先做完整的 2×2「状态 × 数据」重放——只在原状态复现就回滚并跳过该段 batch，跨状态复现才回 manifest 隔离并审计样本（单次不复现不证数据干净），embedding 梯度缩放、独立 LR、attention logit 和 $$\log Z$$ 分别对应不同旋钮。
 
 下一篇接收的是主干训练后段的阶段化 checkpoint（常数平台或衰减窗口），以及第一篇预留的来源、领域、质量、长度标签和可重配数据池。
 

@@ -27,21 +27,27 @@
   <text class="title" x="52" y="56">一条 agent 轨迹上的奖励</text>
   <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
   
-  <rect class="orange" x="52" y="180" width="220" height="100" rx="18"/>
-  <rect class="ivory" x="360" y="180" width="220" height="100" rx="18"/>
-  <rect class="blue" x="668" y="180" width="220" height="100" rx="18"/>
-  <rect class="ivory" x="976" y="180" width="220" height="100" rx="18"/>
-  <rect class="green" x="1284" y="180" width="260" height="100" rx="18"/>
-  <text class="on" x="162" y="225">模型</text><text class="sd" x="162" y="252">可训练</text>
-  <text class="label" x="470" y="225">工具调用</text><text class="small" x="470" y="252">动作</text>
-  <text class="on" x="778" y="225">观察</text><text class="sd" x="778" y="252">环境返回</text>
-  <text class="label" x="1086" y="225">再决策</text><text class="small" x="1086" y="252">多轮</text>
-  <text class="on" x="1414" y="225">终端奖励</text><text class="sd" x="1414" y="252">任务结束</text>
-  <path class="flow" d="M272 230H360" marker-end="url(#arrow)"/>
-  <path class="flow" d="M580 230H668" marker-end="url(#arrow)"/>
-  <path class="flow" d="M888 230H976" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1196 230H1284" marker-end="url(#arrow)"/>
-  <path class="grad" d="M1414 280C1414 420 162 420 162 280" marker-end="url(#arrow)"/>
-  <text class="note" x="52" y="500">实线是主流程，虚线是反馈（梯度）。观察默认不进 loss，除非它本身是要学习的模型输出。schema 版本必须和评测一致。</text>
+  <rect class="orange" x="52" y="160" width="220" height="100" rx="18"/>
+  <rect class="ivory" x="350" y="160" width="230" height="100" rx="18"/>
+  <rect class="blue" x="658" y="160" width="230" height="100" rx="18"/>
+  <rect class="ivory" x="966" y="160" width="230" height="100" rx="18"/>
+  <rect class="green" x="1274" y="160" width="280" height="100" rx="18"/>
+  <text class="on" x="162" y="205">策略模型 π_θ</text><text class="sd" x="162" y="232">可训练</text>
+  <text class="label" x="465" y="205">工具调用（动作）</text><text class="small" x="465" y="232">计入 action_mask</text>
+  <text class="on" x="773" y="205">观察（环境资产）</text><text class="sd" x="773" y="232">作上下文，不计动作</text>
+  <text class="label" x="1081" y="205">多轮再决策</text><text class="small" x="1081" y="232">新动作计入 mask</text>
+  <text class="on" x="1414" y="205">终端奖励 / 优势</text><text class="sd" x="1414" y="232">离散标量，不反传</text>
+  <path class="flow" d="M272 210H350" marker-end="url(#arrow)"/>
+  <path class="flow" d="M580 210H658" marker-end="url(#arrow)"/>
+  <path class="flow" d="M888 210H966" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1196 210H1274" marker-end="url(#arrow)"/>
+  <rect class="ivory" x="560" y="340" width="520" height="84" rx="16"/>
+  <text class="label" x="820" y="376">策略梯度更新（仅在 action_mask 位置）</text>
+  <text class="small" x="820" y="404">终端奖励 / 优势只作数值权重，乘在 ∇ log π_θ(a_t | s_t) 上</text>
+  <path class="flow" d="M1414 260C1414 382 1260 382 1082 382" marker-end="url(#arrow)"/>
+  <text class="small" x="1290" y="416">标量权重（非梯度）</text>
+  <path class="grad" d="M560 382C320 382 162 382 162 262" marker-end="url(#arrow)"/>
+  <text class="small" x="340" y="416">反向传播梯度（仅更新 π_θ）</text>
+  <text class="note" x="52" y="492">实线是数据与标量权重流向，虚线是反向传播梯度。终端奖励不对环境、工具或判题器反传；观察不进损失也不进 action_mask，但仍通过注意力作上下文条件。</text>
 
 </svg>

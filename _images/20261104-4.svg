@@ -38,20 +38,20 @@
   <text class="label" x="299.0" y="202">user</text>
   <text class="small" x="299.0" y="230">任务</text>
   <rect class="blue" x="376" y="160" width="190" height="96" rx="14"/>
-  <text class="on" x="471.0" y="202">assistant</text>
-  <text class="sd" x="471.0" y="230">想法 + 调用</text>
+  <text class="on" x="471.0" y="202">assistant 载荷</text>
+  <text class="sd" x="471.0" y="230">想法 + 调用（不含 header）</text>
   <rect class="dash" x="578" y="160" width="200" height="96" rx="14"/>
   <text class="label" x="678.0" y="202">tool</text>
   <text class="small" x="678.0" y="230">观察</text>
   <rect class="blue" x="790" y="160" width="190" height="96" rx="14"/>
-  <text class="on" x="885.0" y="202">assistant</text>
-  <text class="sd" x="885.0" y="230">想法 + 调用</text>
+  <text class="on" x="885.0" y="202">assistant 载荷</text>
+  <text class="sd" x="885.0" y="230">想法 + 调用（不含 header）</text>
   <rect class="dash" x="992" y="160" width="200" height="96" rx="14"/>
   <text class="label" x="1092.0" y="202">tool</text>
   <text class="small" x="1092.0" y="230">观察</text>
   <rect class="blue" x="1204" y="160" width="180" height="96" rx="14"/>
-  <text class="on" x="1294.0" y="202">assistant</text>
-  <text class="sd" x="1294.0" y="230">最终回答</text>
+  <text class="on" x="1294.0" y="202">assistant 载荷</text>
+  <text class="sd" x="1294.0" y="230">最终回答 + 停止符</text>
   <rect class="orange" x="1426" y="160" width="322" height="96" rx="18"/>
   <text class="on" x="1587.0" y="202">终端奖励</text>
   <text class="sd" x="1587.0" y="230">测试或约束检查</text>
@@ -72,13 +72,13 @@
   <rect class="ivory" x="1204" y="344" width="180" height="64" rx="12"/>
   <text class="label" x="1294.0" y="382">进</text>
   <rect class="orange" x="52" y="470" width="1340" height="96" rx="18"/>
-  <text class="on" x="722.0" y="512">可训练的模型：只从「进」的三段收到梯度</text>
-  <text class="sd" x="722.0" y="540">同一个终端奖励，摊在每一段模型自己写的文字上</text>
-  <path class="grad" d="M471 470V408" marker-end="url(#arrow)"/>
-  <path class="grad" d="M885 470V408" marker-end="url(#arrow)"/>
-  <path class="grad" d="M1294 470V408" marker-end="url(#arrow)"/>
-  <path class="grad" d="M1590 256C1590 518 1500 518 1392 518" marker-end="url(#arrow)"/>
-  <text class="lsmall" x="1470" y="440">奖励</text>
+  <text class="on" x="722.0" y="512">可训练的策略模型：仅对「进」的三段计算损失 / 策略 log-prob</text>
+  <text class="sd" x="722.0" y="540">终端奖励只作为数值权重乘在动作梯度上，不对环境或判题器反向传播</text>
+  <path class="grad" d="M471 408V470" marker-end="url(#arrow)"/>
+  <path class="grad" d="M885 408V470" marker-end="url(#arrow)"/>
+  <path class="grad" d="M1294 408V470" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1590 256C1590 518 1500 518 1392 518" marker-end="url(#arrow)"/>
+  <text class="lsmall" x="1418" y="440">标量权重（非梯度）</text>
   <rect class="ivory" x="52" y="620" width="540" height="120" rx="18"/>
   <text class="label" x="322.0" y="660">两种结尾都要学</text>
   <text class="small" x="322.0" y="688">发出调用后停下，等环境返回</text>
@@ -91,7 +91,7 @@
   <text class="label" x="1478.0" y="660">一个比特，整条轨迹共享</text>
   <text class="small" x="1478.0" y="688">式子里分不出第 1 步和第 16 步</text>
   <text class="small" x="1478.0" y="712">组内基线只减掉任务难度</text>
-  <text class="note" x="52" y="806">蓝色是参与损失的片段，虚线边框是只作条件的片段，虚线箭头是梯度。片段宽度只是示意，观察通常比动作长得多。</text>
+  <text class="note" x="52" y="806">蓝色是进入 SFT 损失或 RL action_mask 的载荷片段（不含推理注入的 header），虚线边框是只作条件的片段；虚线箭头是反向梯度，实线为数据与标量权重。</text>
   <text class="note" x="52" y="840">工具定义渲染在 system 里，也是 token：schema 版本变了，模型的输入就变了。</text>
   <text class="note" x="52" y="874">把观察也放进损失，模型会学着自己写观察：发出调用后不等环境返回，直接续写一段像返回值的文字。</text>
 </svg>

@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 940" role="img" aria-labelledby="title desc">
+  <title id="title">SFT 训练样本与真实部署入口的逐 token 对齐检查</title>
+  <desc id="desc">对比训练侧渲染出的多轮 token/label 序列与部署侧 add_generation_prompt=True 生成的前缀，并展示三种必失败变体：多换行、截断删光监督、packing 跨样本目标。</desc>
+  <defs>
+    <style>
+      .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:4.5}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4.5}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:4.5}
+      .dash{fill:#FAF9F5;stroke:#141413;stroke-width:4;stroke-dasharray:9 8}
+      .panel{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
+      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+      .grad{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:10 9;stroke-linecap:round;stroke-linejoin:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:34px;fill:#141413}
+      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#141413}
+      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:17px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:17px;fill:#FAF9F5;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413;text-anchor:middle}
+      .sd{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#FAF9F5;text-anchor:middle}
+      .lsmall{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413}
+      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413}
+    </style>
+    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1800" height="940"/>
+  <text class="title" x="52" y="56">从部署入口反查训练样本：逐位前缀对齐与三个必失败变体</text>
+  <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
+
+  <!-- Top track: Training sample -->
+  <text class="head" x="52" y="122">训练侧完整渲染（两轮单位换算样本；以「每一轮 assistant」为例）</text>
+  <rect class="dash" x="52" y="140" width="150" height="72" rx="14"/>
+  <text class="label" x="127" y="172">BOS + sys</text><text class="small" x="127" y="196">label = −100</text>
+  <rect class="dash" x="214" y="140" width="196" height="72" rx="14"/>
+  <text class="label" x="312" y="172">user 1 (2.5 bar)</text><text class="small" x="312" y="196">label = −100</text>
+  <rect class="dash" x="422" y="140" width="154" height="72" rx="14"/>
+  <text class="label" x="499" y="172">asst header</text><text class="small" x="499" y="196">label = −100</text>
+  <rect class="blue" x="588" y="140" width="226" height="72" rx="14"/>
+  <text class="on" x="701" y="172">250 kPa + 结束符</text><text class="sd" x="701" y="196">进损失（4 tok）</text>
+  <rect class="dash" x="826" y="140" width="206" height="72" rx="14"/>
+  <text class="label" x="929" y="172">user 2 (换 atm)</text><text class="small" x="929" y="196">label = −100</text>
+  <rect class="dash" x="1044" y="140" width="164" height="72" rx="14"/>
+  <text class="label" x="1126" y="172">asst header</text><text class="small" x="1126" y="196">label = −100</text>
+  <rect class="blue" x="1220" y="140" width="246" height="72" rx="14"/>
+  <text class="on" x="1343" y="172">2.47 atm + 结束符</text><text class="sd" x="1343" y="196">进损失（5 tok）</text>
+  <rect class="ivory" x="1484" y="140" width="264" height="72" rx="14"/>
+  <text class="label" x="1616" y="172">shift 后分母 |T|</text><text class="small" x="1616" y="196">全轮 = 9 ｜ 末轮 = 5</text>
+
+  <!-- Alignment bracket between training prefix and deploy prefix -->
+  <rect class="green" x="52" y="242" width="1156" height="44" rx="12"/>
+  <text class="on" x="630" y="270">逐位比对区间：无 padding 的 token ID 必须与下方真实部署入口 100% 相等（含 BOS、header、换行）</text>
+
+  <!-- Middle track: Deployment entry -->
+  <text class="head" x="52" y="330">部署侧真实推理入口（history 截到最后一条 user + add_generation_prompt=True）</text>
+  <rect class="ivory" x="52" y="348" width="150" height="72" rx="14"/>
+  <text class="label" x="127" y="380">BOS + sys</text><text class="small" x="127" y="404">推理注入</text>
+  <rect class="ivory" x="214" y="348" width="196" height="72" rx="14"/>
+  <text class="label" x="312" y="380">user 1 (2.5 bar)</text><text class="small" x="312" y="404">用户输入</text>
+  <rect class="ivory" x="422" y="348" width="154" height="72" rx="14"/>
+  <text class="label" x="499" y="380">asst header</text><text class="small" x="499" y="404">历史模板</text>
+  <rect class="ivory" x="588" y="348" width="226" height="72" rx="14"/>
+  <text class="label" x="701" y="380">250 kPa + 结束符</text><text class="small" x="701" y="404">历史回答</text>
+  <rect class="ivory" x="826" y="348" width="206" height="72" rx="14"/>
+  <text class="label" x="929" y="380">user 2 (换 atm)</text><text class="small" x="929" y="404">当前提问</text>
+  <rect class="ivory" x="1044" y="348" width="164" height="72" rx="14"/>
+  <text class="label" x="1126" y="380">asst header</text><text class="small" x="1126" y="404">生成提示前缀</text>
+  <rect class="orange" x="1220" y="348" width="246" height="72" rx="14"/>
+  <text class="on" x="1343" y="380">模型从此处续写</text><text class="sd" x="1343" y="404">直到生成该模板结束符</text>
+  <path class="flow" d="M1208 384H1220"/>
+
+  <!-- Vertical alignment arrows -->
+  <path class="flow" d="M630 212V242" marker-end="url(#arrow)"/>
+  <path class="flow" d="M630 318V286" marker-end="url(#arrow)"/>
+
+  <!-- Three failure variants -->
+  <text class="head" x="52" y="482">三个能让错误实现立刻失败的单测变体</text>
+  <rect class="panel" x="52" y="502" width="540" height="270" rx="22"/>
+  <text class="head" x="84" y="544">变体 1：部署侧多了一个换行</text>
+  <text class="lsmall" x="84" y="582">• 构造：训练 header 后为 \n\n，部署入口多拼一个 \n</text>
+  <text class="lsmall" x="84" y="614">• 预期：逐位前缀断言必须立刻失败（差异出现在末位）</text>
+  <text class="lsmall" x="84" y="646">• 为什么旧测试抓不到：拿含答案完整对话重渲染会</text>
+  <text class="lsmall" x="84" y="672">  掩盖 add_generation_prompt 分支里的额外空白</text>
+  <text class="lsmall" x="84" y="712">• 守则：固定 transformers 版本与同一模板配置</text>
+
+  <rect class="panel" x="630" y="502" width="540" height="270" rx="22"/>
+  <text class="head" x="662" y="544">变体 2：截断恰好删光所有受监督 token</text>
+  <text class="lsmall" x="662" y="582">• 构造：长 prompt 截断至 max_len，shift 后 labels 全为 −100</text>
+  <text class="lsmall" x="662" y="614">• 风险：单样本 mean 会除零产 NaN；不报警会静默污染</text>
+  <text class="lsmall" x="662" y="646">• 处理：在数据构建阶段丢弃零监督样本并记入统计；</text>
+  <text class="lsmall" x="662" y="672">  训练循环中全局有效目标数 N=0 时跳过更新</text>
+  <text class="lsmall" x="662" y="712">• 断言：有效目标数 == 0 的样本不得直接进交叉熵平均</text>
+
+  <rect class="panel" x="1208" y="502" width="540" height="270" rx="22"/>
+  <text class="head" x="1240" y="544">变体 3：Packing 跨样本预测下一条开头</text>
+  <text class="lsmall" x="1240" y="582">• 构造：样本 A 末尾结束符紧接样本 B 首位 BOS</text>
+  <text class="lsmall" x="1240" y="614">• 风险：shift 后样本 A 末位 logit 会去预测样本 B 首位</text>
+  <text class="lsmall" x="1240" y="646">• 两条边界各守各的：</text>
+  <text class="lsmall" x="1240" y="674">  1) attention mask 阻止 B 看见 A</text>
+  <text class="lsmall" x="1240" y="702">  2) label mask 把 B 的首个 token 标为 −100</text>
+  <text class="lsmall" x="1240" y="734">• 断言：跨 doc_id 边界处的目标 label 必须全为 −100</text>
+
+  <text class="note" x="52" y="838">说明：图示 token 数（4 tok / 5 tok）为教学示意切分，实际数值随 tokenizer 变化；不同模型模板的结束符不同，代码中应参数化而非写死同一种标记。</text>
+  <text class="note" x="52" y="872">被标为 −100 的位置只是不直接算交叉熵，后面的蓝色回答 token 仍通过因果注意力读取它们，因此反向传播依然流经前缀表示。</text>
+</svg>

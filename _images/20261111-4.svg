@@ -45,7 +45,7 @@
   <path class="grad" d="M1006 450C1080 450 1100 232 1169 232C1238 232 1258 450 1330 450"/>
   <text class="lsmall" x="1410" y="268">教师</text>
   <text class="lsmall" x="1200" y="216">学生：贴住一个峰</text>
-  <text class="lsmall" x="960" y="506">次要模式被丢掉；梯度要穿过采样，更难训</text>
+  <text class="lsmall" x="960" y="506">次要模式被丢掉；序列级学生前缀采样时方差大，更难训</text>
   <rect class="blue" x="52" y="580" width="400" height="120" rx="18"/>
   <text class="on" x="252.0" y="620">只存 token</text>
   <text class="sd" x="252.0" y="648">4 字节</text>

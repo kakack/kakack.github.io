@@ -68,8 +68,8 @@
   <rect class="dash" x="964" y="314" width="340" height="202" rx="16"/>
   <text class="label" x="1134" y="360">早于 Cutoff 的静态题库</text>
   <text class="small" x="1134" y="396">原题或改写版可能已混入网页池</text>
-  <text class="small" x="1134" y="426">涨分可能来自「背题记忆」</text>
-  <text class="small" x="1134" y="456">需回查第一篇 n-gram / 语义去污染</text>
+  <text class="small" x="1134" y="426">新旧题分差只是调查信号，需对齐难度</text>
+  <text class="small" x="1134" y="456">结合训练集重叠与来源记录再定性</text>
 
   <rect class="blue" x="1368" y="314" width="344" height="202" rx="16"/>
   <text class="on" x="1540" y="360">晚于 Cutoff 的干净切片</text>

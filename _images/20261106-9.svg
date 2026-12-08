@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 920" role="img" aria-labelledby="title desc">
+  <title id="title">Loss Spike 的 2×2 重放矩阵：状态 × 数据</title>
+  <desc id="desc">在保持精度与随机性设置不变的前提下，分别用尖峰前状态和更早状态重放可疑 batch 与同形状对照 batch，以区分状态×数据交互、样本本身触发和数值/系统故障。</desc>
+  <defs>
+    <style>
+      .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:4.5}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4.5}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:4.5}
+      .dash{fill:#FAF9F5;stroke:#141413;stroke-width:4;stroke-dasharray:9 8}
+      .panel{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
+      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+      .grad{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:10 9;stroke-linecap:round;stroke-linejoin:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:34px;fill:#141413}
+      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#141413}
+      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#FAF9F5;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413;text-anchor:middle}
+      .sd{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#FAF9F5;text-anchor:middle}
+      .lsmall{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413}
+      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413}
+    </style>
+    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1800" height="920"/>
+  <text class="title" x="52" y="56">Loss Spike 重放规程：2×2 状态 × 数据对照矩阵</text>
+  <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
+
+  <rect class="blue" x="52" y="102" width="1696" height="72" rx="16"/>
+  <text class="on" x="900" y="134">完整恢复前置条件（固定精度、并行拓扑与随机性设置）</text>
+  <text class="sd" x="900" y="160">权重  +  AdamW 一二阶矩  +  LR 日程步数  +  数据游标与采样顺序  +  RNG 状态  +  FP8 缩放统计（若启用）</text>
+
+  <!-- Column headers -->
+  <rect class="orange" x="340" y="204" width="680" height="58" rx="14"/>
+  <text class="on" x="680" y="240">可疑 batch（由 manifest 按 step 反查精确样本）</text>
+  <rect class="ivory" x="1056" y="204" width="692" height="58" rx="14"/>
+  <text class="label" x="1402" y="240">同形状对照 batch（相同有效目标数与序列长度）</text>
+
+  <!-- Row 1 header -->
+  <rect class="blue" x="52" y="284" width="256" height="196" rx="18"/>
+  <text class="on" x="180" y="366">尖峰前状态</text>
+  <text class="sd" x="180" y="396">紧邻 spike 之前的</text>
+  <text class="sd" x="180" y="420">完整 checkpoint</text>
+
+  <!-- Row 1, Col 1 -->
+  <rect class="panel" x="340" y="284" width="680" height="196" rx="18"/>
+  <text class="head" x="372" y="324">格 A：基准复现（尖峰前状态 × 可疑 batch）</text>
+  <text class="lsmall" x="372" y="358">• 复现：建立可对照基线，继续看格 B 与格 C 拆因</text>
+  <text class="lsmall" x="372" y="388">• 换机器或集合通信后不再复现：优先查硬件、通信、FP8 缩放与累加</text>
+  <text class="lsmall" x="372" y="418">• 不复现不等于「数据干净」，只说明当前设置下未触发</text>
+  <text class="lsmall" x="372" y="448">记录：batch_digest、裁剪前 grad_norm、max_attn_logit、log Z、首发层</text>
+
+  <!-- Row 1, Col 2 -->
+  <rect class="panel" x="1056" y="284" width="692" height="196" rx="18"/>
+  <text class="head" x="1088" y="324">格 B：换数据验状态（尖峰前状态 × 对照 batch）</text>
+  <text class="lsmall" x="1088" y="358">• 对照 batch 也炸：问题已蓄积在模型/优化器状态本身</text>
+  <text class="lsmall" x="1088" y="388">• 下一步：按首发异常层看 embedding 梯度、attention logit 或 log Z</text>
+  <text class="lsmall" x="1088" y="418">• 对照 batch 正常：排除「状态已经无条件发散」，继续看格 C</text>
+  <text class="lsmall" x="1088" y="448">目的：避免把已经濒临发散的权重误归咎于最后一批数据</text>
+
+  <!-- Row 2 header -->
+  <rect class="blue" x="52" y="506" width="256" height="196" rx="18"/>
+  <text class="on" x="180" y="588">更早状态</text>
+  <text class="sd" x="180" y="618">早于 spike 约 100 步</text>
+  <text class="sd" x="180" y="642">（或更早）的 checkpoint</text>
+
+  <!-- Row 2, Col 1 -->
+  <rect class="panel" x="340" y="506" width="680" height="196" rx="18"/>
+  <text class="head" x="372" y="546">格 C：换状态验数据（更早状态 × 可疑 batch）</text>
+  <text class="lsmall" x="372" y="580">• 不复现（仅格 A 炸）：指向「状态 × 数据」交互（参照 PaLM 回滚并跳过该段）</text>
+  <text class="lsmall" x="372" y="610">• 跨更早状态仍复现：构成隔离并进一步排查样本的理由</text>
+  <text class="lsmall" x="372" y="640">• 注意：跨状态复现仍非「宣判样本必错」，还需查超长重复/编码/精度边界</text>
+  <text class="lsmall" x="372" y="670">操作：把 doc_id 写回第一篇 sidecar 隔离区，而非只跳 step 号</text>
+
+  <!-- Row 2, Col 2 -->
+  <rect class="dash" x="1056" y="506" width="692" height="196" rx="18"/>
+  <text class="head" x="1088" y="546">格 D：阴性对照（更早状态 × 对照 batch）</text>
+  <text class="lsmall" x="1088" y="580">• 预期：曲线与五项领先信号全部平稳</text>
+  <text class="lsmall" x="1088" y="610">• 若格 D 也异常：说明重放环境本身已漂移（代码、框架版本、硬件或配置变了）</text>
+  <text class="lsmall" x="1088" y="640">• 作用：守住整套重放实验的有效性，确保前三个格子的结论可信</text>
+  <text class="lsmall" x="1088" y="670">原则：先验证对照能跑通，再把差异归因给模型状态或数据样本</text>
+
+  <!-- Bottom decision strip -->
+  <rect class="green" x="52" y="730" width="1696" height="70" rx="16"/>
+  <text class="on" x="900" y="761">四格读法：仅 A 炸 → 回滚跳过该段（状态×数据） ｜ A + B 炸 → 查数值与状态旋钮 ｜ A + C 炸 → 隔离样本并审计 ｜ D 也炸 → 先修重放环境</text>
+  <text class="sd" x="900" y="787">虚线框表示阴性基线对照；PaLM 与 GLM 的报告事实与本重放规程在正文分栏列出，不混为一谈。</text>
+
+  <text class="note" x="52" y="844">检查顺序：先确认五项领先信号与 batch_digest 齐全，再用四格重放拆清状态与数据，最后才在对应层动单个数值旋钮。</text>
+  <text class="note" x="52" y="878">checkpoint 间隔必须短于回滚窗口（例如每 100 步以内有完整可恢复快照），否则无法执行格 A 与格 C 的对照。</text>
+</svg>

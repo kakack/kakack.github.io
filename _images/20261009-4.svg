@@ -54,10 +54,10 @@
   <rect class="blue" x="924" y="150" width="200" height="84" rx="14"/>
   <text class="on" x="1024.0" y="198">token T</text>
   <rect class="orange" x="924" y="262" width="200" height="96" rx="14"/>
-  <text class="on" x="1024.0" y="304">−β·log 比值 + RM 分数</text>
+  <text class="on" x="1024.0" y="304" font-size="15">−β·log 比值 + RM</text>
   <text class="sd" x="1024.0" y="332">RM 只在这里出现</text>
   <text class="lsmall" x="1160" y="200">token 级的对数概率比：</text>
-  <text class="lsmall" x="1160" y="228">策略相对 Reference</text>
+  <text class="lsmall" x="1160" y="228">旧策略 π_old 相对冻结 Reference</text>
   <text class="lsmall" x="1160" y="300">RM 给整条回答一个分数，</text>
   <text class="lsmall" x="1160" y="328">只加在最后一个位置</text>
   <rect class="blue" x="52" y="470" width="300" height="110" rx="18"/>
@@ -66,13 +66,13 @@
   <text class="sd" x="202.0" y="557">可训练</text>
   <rect class="ivory" x="450" y="470" width="320" height="110" rx="18"/>
   <text class="label" x="610.0" y="519">GAE</text>
-  <text class="small" x="610.0" y="547">把结尾的分数往前传</text>
+  <text class="small" x="610.0" y="547">用基线降方差与偏差-方差折中</text>
   <rect class="ivory" x="868" y="470" width="320" height="110" rx="18"/>
   <text class="label" x="1028.0" y="519">每个位置的优势</text>
-  <text class="small" x="1028.0" y="547">Critic 估不准，这里就是噪声</text>
+  <text class="small" x="1028.0" y="547">Critic 估不准会引入噪声与偏差</text>
   <rect class="ivory" x="1286" y="470" width="300" height="110" rx="18"/>
   <text class="label" x="1436.0" y="519">PPO 裁剪目标</text>
-  <text class="small" x="1436.0" y="547">新旧策略的概率比</text>
+  <text class="small" x="1436.0" y="547">π_θ 相对采样旧策略 π_old</text>
   <path class="flow" d="M352 525H450" marker-end="url(#arrow)"/>
   <path class="flow" d="M770 525H868" marker-end="url(#arrow)"/>
   <path class="flow" d="M1188 525H1286" marker-end="url(#arrow)"/>
@@ -90,6 +90,6 @@
   <text class="label" x="819.0" y="704">InstructGPT 的 PPO-ptx：再混入预训练目标的梯度</text>
   <text class="small" x="819.0" y="732">防止在公开 NLP 数据集上退步</text>
   <path class="grad" d="M1188 710H1286" marker-end="url(#arrow)"/>
-  <text class="note" x="52" y="820">实线是主流程，虚线表示反馈（梯度）。KL 折进奖励后是一个不带梯度的数，经 Critic 和 GAE 才变成优势。</text>
+  <text class="note" x="52" y="820">实线是主流程，虚线表示反向梯度。终局奖励不靠 Critic 也能传回早期动作（如 V=0, γ=λ=1 时）；Critic 与 GAE 用于减基线降方差。</text>
   <text class="note" x="52" y="854">对比第六篇：GRPO 把 KL 直接写在损失里，对策略求导，不经过优势。两处不是同一个开关。</text>
 </svg>

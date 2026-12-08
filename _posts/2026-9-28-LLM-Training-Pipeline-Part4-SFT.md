@@ -25,13 +25,15 @@ pinned: false
 
 ### 1.1 四种 mask
 
-SFT 仍然是条件语言建模。给定渲染后的序列 $$x$$，损失还是
+SFT 仍然是条件语言建模。沿用第二篇 1.1 节的 causal shift 记法：给定渲染后的序列 $$x$$，位置 $$t$$ 已读到 $$x_{\le t}$$，输出 logit $$z_t$$ 预测下一个 token $$x_{t+1}$$，损失是
 
 $$
-\mathcal{L} = -\frac{1}{\lvert\mathcal{T}\rvert}\sum_{t \in \mathcal{T}} \log p(x_t \mid x_{\lt t})
+\mathcal{L} = -\frac{1}{\lvert\mathcal{T}\rvert}\sum_{t \in \mathcal{T}} \log p(x_{t+1} \mid x_{\le t})
 $$
 
-和第二篇的差别只在集合 $$\mathcal{T}$$：预训练里它几乎是全部 token，SFT 里它是 mask 留下来的那些位置。
+和第二篇的差别只在集合 $$\mathcal{T}$$：预训练里它几乎覆盖全部 shift 后的有效位置，SFT 里它是 mask 留下来的那些预测位置。按目标位写也可以记成以 $$z_{t-1}$$ 预测 $$x_t$$，二者等价；落到代码上，Hugging Face 约定 `labels` 与 `input_ids` 等长、模型内部统一右移一位，因此实际产生交叉熵的永远是 `labels[:, 1:] != -100` 的那些位置，分母 $$\lvert\mathcal{T}\rvert$$ 也是 shift 后的有效目标数。
+
+这里还要先分清两句容易混淆的话：**「这个位置不直接算交叉熵」不等于「这段上下文不参与梯度」**。把 prompt 或 user token 的 label 设为 `-100`，只是不要求模型去预测这些输入 token 本身；后面位于 $$\mathcal{T}$$ 内的 assistant token 依然通过因果注意力读取 prompt 位置的隐藏表示，因此反向传播照样流经 prompt 位置的激活与各层投影权重。
 
 四种合法策略都存在，选哪一种要先看样本结构与训练目的：
 
@@ -100,7 +102,7 @@ Hugging Face 这一系的实现里，`labels` 和 `input_ids` 是同一条序列
 
 第三行最常见的几种形态：tokenizer 自动加了一个起始标记，模板里又写了一个，序列开头变成两个；训练时没有 system 消息，部署时框架默认塞了一条；训练时回答前面多一个换行，推理时没有。每一种只差一两个 token，但它们出现在每一条样本的固定位置，模型会把它学成格式的一部分。
 
-防这一行的办法不是肉眼核对模板字符串，是断言：训练管线渲染出的 `input_ids`，和推理入口对同一条 `messages` 渲染出的结果逐位相等。
+防这一行的办法不是肉眼核对模板字符串，而是用**真实的部署入口**做前缀对齐断言：把同一条多轮对话截到最后一条 `user` 消息为止作为推理 history，走线上实际调用的 `apply_chat_template(..., tokenize=True, add_generation_prompt=True)`，拿它生成的无 padding token ID，与训练样本里最后一条回答正文起始前的全部前缀（包含 BOS、各轮 header 与换行）逐位比对。模板渲染行为会随库版本变化，务必固定 `transformers` 版本（参见 [Transformers chat template 文档](https://huggingface.co/docs/transformers/v4.53.2/en/chat_templating)）。
 
 ![一条 assistant 消息渲染后的 token 与 label](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261110-4.png)
 
@@ -176,49 +178,52 @@ DeepSeek-V3 的指令数据是 150 万条，覆盖多个领域，各领域的构
 
 图 1 上被 mask 的 span，在代码里就是 label 变成 ignore index 的位置。
 
-### 4.1 TRL
+### 4.1 两个主流框架的掩码构造（TRL `v0.19.1` 与 LLaMA-Factory `v0.9.3`）
 
-TRL 当前的 `DataCollatorForLanguageModeling` 先把 `output["input_ids"]` 拷成 `output["labels"]`。样本若开 `completion_only_loss` 且带 `completion_mask`，0 的位置被设成 `-100`，对应图 1 的「只训 completion」；若开 `assistant_only_loss` 且带 `assistant_masks`，0 的位置同样被设成 `-100`，对应「每一轮 assistant」。padding 的 label 也是 `-100`，那是补齐，不是策略。
+两套开源框架把图 1 的策略拆进了不同层级，核对时务必先钉死版本号，**不要把 Trainer 配置对象的字段想当然安到数据整理器（collator）上**。
 
-```python
-output["labels"] = output["input_ids"].clone()
-if self.completion_only_loss and "completion_mask" in examples[0]:
-    # ... pad completion_mask -> (batch, seq_len)，1 = completion，0 = prompt
-    output["labels"][completion_mask == 0] = -100
-if self.assistant_only_loss and "assistant_masks" in examples[0]:
-    # ... pad assistant_masks -> (batch, seq_len)，1 = assistant span
-    output["labels"][assistant_masks == 0] = -100
-```
+- **TRL 固定核对版本 [`v0.19.1`](https://github.com/huggingface/trl/tree/v0.19.1)**（注意：更早的 `v0.16.1` 在 `SFTConfig` 里**没有** `assistant_only_loss` 字段，[`v0.19.0`](https://github.com/huggingface/trl/blob/v0.19.0/trl/trainer/sft_config.py) 已引入该字段）：
+  1. **配置开关**：[`SFTConfig`](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/sft_config.py) 提供 `completion_only_loss`（面向 prompt-completion 数据）和 `assistant_only_loss`（面向对话 `messages` 数据）；
+  2. **模板生成掩码**：当 `SFTConfig(assistant_only_loss=True)` 开启时，[`SFTTrainer`](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/sft_trainer.py) 在数据集预处理阶段调用 tokenizer 的 `apply_chat_template(..., return_assistant_tokens_mask=True)`，依赖模板里的 {% raw %}`{% generation %}` / `{% endgeneration %}`{% endraw %} 标记把每条样本的 assistant 区间写入 `assistant_masks` 列；
+  3. **数据整理器消费掩码与 `packing` 限定**：[`DataCollatorForLanguageModeling`](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/sft_trainer.py) 自身只有 `completion_only_loss` 属性（没有单独的 `assistant_only_loss` 属性），批处理时在 `completion_only_loss=True` 且样本含 `completion_mask` 时屏蔽 prompt，以及在样本含 `assistant_masks` 时把非 assistant 位置与 padding 位置置为 `-100`。**但务必注意 `v0.19.1` 的预处理限制**：当同时开启 `packing=True` 时，`SFTTrainer._prepare_dataset` 在调用 `pack_dataset` 之前会先执行 `dataset.select_columns("input_ids")`，直接丢弃 `assistant_masks` 与 `completion_mask` 列（`use_liger_kernel=True` 亦同理）。因此 `v0.19.1` 下这两类掩码只在不开启 `packing` 的路径上生效；若需 packing 与掩码兼得，必须升级版本并在整理后抽检真实 `labels`。
+- **LLaMA-Factory 固定核对版本 [`v0.9.3`](https://github.com/hiyouga/LLaMA-Factory/blob/v0.9.3/src/llamafactory/data/processor/supervised.py)**：`SupervisedDatasetProcessor._encode_data_example` 通过 `data_args.train_on_prompt` 与 `data_args.mask_history` 控制 label（`IGNORE_INDEX = -100`）；开启 `mask_history` 时先把多轮对话倒序，使 `turn_idx == 0` 对应最后一轮，其余历史轮的 target 一律填 `IGNORE_INDEX`。
 
-`assistant_masks` 是 tokenizer 渲染模板时一并返回的，哪些 token 算 assistant span 由模板里的标注决定。终止符在不在这个 span 里，取决于模板怎么写，不取决于这几行代码。这就是 2.1 节说的「mask 和模板出自同一次渲染」在实现里的样子，也是 4.5 节要断言它的原因。
-
-### 4.2 LLaMA-Factory
-
-LLaMA-Factory 的 `SupervisedDatasetProcessor._encode_data_example` 在多轮编码时做同一件事。`IGNORE_INDEX` 就是 `-100`。`self.data_args.train_on_prompt` 为真时，source 和 target 都进 loss，对应「全序列」；否则 source 整段填成 `IGNORE_INDEX`，target 保留，对应「每一轮 assistant」。`self.data_args.mask_history` 会先把 `encoded_pairs` 倒序，使 `turn_idx == 0` 成为最后一轮，更早轮次的 target 也被忽略。
+下面 12 行为两套路径的**最小逻辑示意**（非完整框架源码，具体签名以所链 tag 为准）：
 
 ```python
-if self.data_args.mask_history:
-    encoded_pairs = encoded_pairs[::-1]  # 倒序后，turn_idx == 0 是最后一轮
-# 倒序之后，下面的判断发生在每一轮内部
-if self.data_args.train_on_prompt:
-    source_label = source_ids
-else:
-    source_label = [IGNORE_INDEX] * source_len
-if self.data_args.mask_history and turn_idx != 0:
-    target_label = [IGNORE_INDEX] * target_len
-else:
-    target_label = target_ids
+# 1) TRL v0.19.1 逻辑示意：SFTTrainer 预处理产出 mask 列，DataCollatorForLanguageModeling 消费该列
+labels = input_ids.clone()
+if mask_col in batch:                                      # "completion_mask" 或模板产出的 "assistant_masks"
+    labels[batch[mask_col] == 0] = -100                    # padding 同样置 -100
+
+# 2) LLaMA-Factory v0.9.3 (SupervisedDatasetProcessor._encode_data_example) 逻辑示意
+if data_args.mask_history:
+    encoded_pairs = encoded_pairs[::-1]                    # 倒序后 turn_idx == 0 为最后一轮
+source_label = source_ids if data_args.train_on_prompt else [-100] * len(source_ids)
+target_label = [-100] * len(target_ids) if (data_args.mask_history and turn_idx != 0) else target_ids
 ```
 
-两个开关合起来正好是图 1 的四行里的三行。`mask_history` 就是 1.3 节那个选择：数据是前缀展开的，打开它；数据是整条对话，关掉它。
+### 4.2 验收掩码要分开检查的三件事
+
+无论用哪套框架，都必须把下面三件事分开验，不能只看「配置里写了 `True`」：
+
+1. **配置开关存在**：确认所装框架版本支持目标字段（例如 TRL `v0.16.1` 无 `assistant_only_loss`，本文核对的 `v0.19.1` 已有，且 `v0.19.0` 已引入该字段），并把 `transformers`（如 `v4.53.2`）与训练框架版本钉死在配置里；
+2. **模板确实能返回 assistant span**：单独调用 `apply_chat_template(..., return_assistant_tokens_mask=True)` 检查返回的 mask 非全零且恰好框住模板约定的回复片段（不含推理注入 header）；
+3. **最终 `labels` 正确**：把 batch 真正送过数据整理器后，解码所有 `labels != -100` 的连续片段并跑 4.5 节的部署前缀对齐单测。
 
 ### 4.3 分母
 
 mask 会让每条样本的有效 token 数差很多。sequence-mean 先在序列内平均，短回答的每个 token 梯度更大。算术：一个 batch 里一条回答 20 个 token，另一条 2000 个，各自先平均再合并，短的那条每个 token 的权重是长的 100 倍。梯度累积时如果每个 micro-batch 先 mean 再相加，有效 token 少的那一份会被再次放大。
 
-第二篇的写法在这里仍然适用：把各 micro-batch 的 token loss 之和累加起来，最后除以全局有效 token 数。分母 $$\lvert\mathcal{T}\rvert$$ 要和 mask 一起写进训练配置，不能只写学习率。3.2 节那张表里，三份报告都没有写这一项。
+第二篇 1.2 节的口径在这里原样适用：把各 rank、各 micro-batch 在 shift 后（`labels[:, 1:] != -100`）的 token 损失之和累加，再除以全局有效目标总数 $$N$$；默认 PyTorch DDP 同步时会对 $$R$$ 个 rank 取平均，若框架未额外缩放，各 rank 反向应传入 $$R \cdot S_{k,r}/N$$。分母 $$\lvert\mathcal{T}\rvert$$ 与分布式缩放方式要和 mask 一起写进训练配置，不能只写学习率。3.2 节那张表里，三份报告都没有写这一项。
 
 预训练里这个问题不显眼，因为每条序列几乎都是满的。SFT 里一条样本可能只有最后十几个 token 有 loss，分母之间差两个数量级是常态。换一种 mask 策略，等于同时换了分母；只改 mask、不重新看学习率，两次实验的有效步长并不相同。
+
+用一笔**混合预算算术**能看清 token-mean 的真实倾向：假设混合里放入 **100 条短回答**（例如单位换算题，每条 20 个受监督 token，合计 2,000 个）和 **10 条长回答**（每条 400 个受监督 token，合计 4,000 个）。在不额外重加权的 token-mean 下，长任务只占 10/110（约 **9.1%**）的样本数，却占 4,000/6,000（约 **66.7%**）的受监督位置。注意口径：**这说的是监督位置占比，不是声称长任务贡献了 66.7% 的梯度范数**（各位置梯度的幅度和方向随预测难易而变）。由此就能分清三种配平各自服务什么目标：
+
+- **按样本数平衡**：保证短任务（单轮事实问答、格式转换）不被长文任务挤出采样；
+- **按任务损失加权**：避免某类长回复任务在总 token 预算里占压倒性比重；
+- **按有效 token 数平衡**：直接对齐语言建模的每 token 计算预算，也是长文/代码与短问答混训时最容易忽略的分母账。
 
 ### 4.4 打包之后，三件事各自断言
 
@@ -226,7 +231,7 @@ DeepSeek-V3 把多条样本打进同一条序列。打包之后有三件事要�
 
 **注意力边界。** 不加处理时，排在后面的样本能看见前面的样本。训练时它的条件里多了一段无关的对话，推理时没有。sample masking 把注意力限制在各自的样本内，是第一篇那张 block-diagonal mask 在 SFT 侧的版本。
 
-**loss mask。** 每条样本内部仍是第一节的四种策略之一，打包不改变它。要查的是样本之间的拼接处：前一条的终止符和后一条的起始标记，各自的 label 对不对。
+**loss mask。** 正确的 packing 应保留样本内原有的监督策略（第一节的四种策略之一）；具体框架实现是否保留，必须检查打包后的真实 `labels`（例如 4.1 节提到 TRL `v0.19.1` 的默认 packing 路径会丢弃 mask 列）。此外，shift 之后有一条独立于注意力的边界必须守住：**样本 A 的最后一个位置，绝不能去预测样本 B 的第一个 token**。即使 block-diagonal attention 已经阻止样本 B 看见样本 A，只要样本 B 首位 token 的 label 不是 `-100`，shift 后的交叉熵就会拿样本 A 末位的 logit 去预测样本 B 的起始标记。因此打包时两条边界各守各的：**attention mask 守「后文看不见前文」，label mask 守「前文末位不预测后文首位」**。
 
 **位置。** 位置要不要在每条样本的起点重新计数，取决于位置编码。RoPE 下注意力分数只依赖两个 token 的相对位置，样本之间又互相不可见，整条样本平移多少个位置，在精确算术下不改变任何结果。使用绝对位置编码的模型则不同：排在序列后段的样本只在靠后的位置上被训练，推理却从位置 0 开始，这是真实的分布差异。重新计数成本很低，可以当作默认的卫生习惯；V3 的报告没有写它的 SFT 打包是否重置位置，这里不替它补。
 
@@ -234,32 +239,52 @@ DeepSeek-V3 把多条样本打进同一条序列。打包之后有三件事要�
 
 *图 4：三条样本打进一条序列之后的三件事。蓝色格子是允许的注意力或参与损失的 token，虚线是被 mask 的部分。位置要不要重置，取决于位置编码是相对的还是绝对的。*
 
-### 4.5 单测
+### 4.5 贯穿主案例与单测：让一条样本同时通过训练和部署两端
 
-单测是第一篇 QA gate 里「packed sequence mask 单测」在 SFT 侧的兑现。做法是把所有 label 不是 `-100` 的连续片段解码出来，和你声明的策略逐字比对。
+单测是第一篇 QA gate 里「packed sequence mask 单测」在 SFT 侧的兑现。下面用贯穿第一篇的**单位换算**主题构造同一条两轮样本（教学示例），依次走完渲染、token/label 对照、分母计数、真实部署前缀比对，以及三个能让错误实现立刻挂掉的变体。不要写死所有模型都必须使用同一种结束标记，代码里把模板轮次结束符参数化为 `turn_stop`（且不默认它等于 `tok.eos_token`）。
+
+先看同一条两轮样本在两种 mask 策略下的分母对比（以下 token 数为教学示意切分，实际随 tokenizer 变化）：
+
+| 片段 | 文本示意 | 「每一轮 assistant」label | 「只训最后一轮」label | 示意 token 数 |
+|---|---|---|---|---:|
+| system + user 1 | `只回答数值与单位。` / `2.5 bar 等于多少 kPa？` | 全部 `-100` | 全部 `-100` | 22 |
+| assistant 1 header | 模板注入的 role 头与换行 | 全部 `-100` | 全部 `-100` | 4 |
+| assistant 1 载荷 | `250 kPa` + 结束符 | 等于自身（进损失） | 全部 `-100` | 4 |
+| user 2 + assistant 2 header | `换成标准大气压 atm 呢？` + 模板注入 role 头 | 全部 `-100` | 全部 `-100` | 16 |
+| assistant 2 载荷 | `2.47 atm` + 结束符 | 等于自身（进损失） | 等于自身（进损失） | 5 |
+| **shift 后有效分母 `len(T)`** | **`(labels[1:] != -100).sum()`** | **9** | **5** | — |
+
+把检查写成核心断言（训练打标路径与部署渲染路径各自独立；模板轮次结束符以实际模板约定的 `turn_stop` 如 `<|eot_id|>` 为准，**不默认等于 `tok.eos_token`**）：
 
 ```python
-def trainable_spans(input_ids, labels, tok):
-    spans, cur = [], []
-    for i, l in zip(input_ids, labels):
-        if l != -100: cur.append(i)
-        elif cur: spans.append(tok.decode(cur)); cur = []
-    if cur: spans.append(tok.decode(cur))
-    return spans
-
-msgs = [{"role": "system", "content": "简短回答。"},
-        {"role": "user", "content": "法国的首都是哪里"}, {"role": "assistant", "content": "巴黎。"},
-        {"role": "user", "content": "德国呢"}, {"role": "assistant", "content": "柏林。"}]
-ex = encode(msgs)                                   # 训练管线自己的渲染与打标
+# 核心断言（完整可独立运行脚本见 scripts/verify_sft_template_and_masks.py）
+ex = train_encode(msgs, policy="all_assistant")          # 训练路径：按模板 generation 区间产出 labels
 ids, labels = ex["input_ids"], ex["labels"]
-assert trainable_spans(ids, labels, tok) == ["巴黎。<|eot_id|>", "柏林。<|eot_id|>"]
-assert all(l in (-100, i) for i, l in zip(ids, labels))            # label 没有错位
-assert tok.apply_chat_template(msgs, tokenize=True) == ids         # 和推理是同一份模板
+assert trainable_spans(ids, labels, decode_fn) == [f"250 kPa{turn_stop}", f"2.47 atm{turn_stop}"]
+assert all(l in (-100, i) for i, l in zip(ids, labels))  # label 未提前手工错位
+# 独立部署路径：只喂截至最后一条 user 的 history + add_generation_prompt=True
+deploy_prefix = deploy_render_prefix(msgs[:-1])
+last_ans_start = max(k for k in range(1, len(labels)) if labels[k] != -100 and labels[k - 1] == -100)
+assert ids[:last_ans_start] == deploy_prefix             # 逐位对齐（含 BOS、header、换行）
 ```
 
-期望值按你声明的策略写。上面是「每一轮 assistant」配 Llama 3 模板：两段，各自以终止符结尾，不含任何 header、system 或 user 的文字。换成「只训最后一轮」，期望值就只剩后一段。三条断言分别对应 2.2 节表里的三行。
+完整可运行脚本及固定模板快照放在仓库内：[scripts/verify_sft_template_and_masks.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_sft_template_and_masks.py) 与 [scripts/llama3_chat_template_snapshot.jinja](https://github.com/kakack/kakack.github.io/blob/master/scripts/llama3_chat_template_snapshot.jinja)（无需下载模型权重）：
+- **固定模板的部署路径集成测试**（需 `transformers >= 4.53.2` 与 `tokenizers`，验证真实 `PreTrainedTokenizerFast.apply_chat_template`，不声称覆盖生产服务）：`python3 scripts/verify_sft_template_and_masks.py --mode real`；
+- **无依赖离线 mock 验证**（仅验证断言逻辑，不可替代真实 tokenizer/template 集成测试）：`python3 scripts/verify_sft_template_and_masks.py --mode mock`。
 
-模板或框架升级之后重跑。开了 packing，还要同时断言样本之间的 attention 边界，口径回到第一篇 4.14 节。label 整体错一位、模板分隔符被算进 loss、上一轮 user 被标成可训，loss 曲线都可以照常下降。长上下文全参 SFT 里，loss 正常而模型仍然是坏的，[《512K 上下文的全参 SFT》](/512K-Long-Context-SFT-Postmortem/)已经记过现场；mask 错了是同一类问题的短序列版本。
+为什么最后一条必须改用 `msgs[:-1]` 加 `add_generation_prompt=True`，而不是拿含正确答案的完整 `msgs` 重渲染一次？因为完整对话重渲染走的是模板的「闭合消息」分支，永远测不到部署入口拼接生成提示（generation prompt）时多加或少加一个换行的 bug。
+
+最后再放**三个专门让错误实现失败的变体测试**，放进同一套 CI 门禁：
+
+1. **变体 1（部署多了一个换行）**：人为把部署入口模板在 assistant header 后多加一个 `\n`。此时完整对话对照可能放过它，但上面的 `ids[:last_ans_start] == deploy_prefix` 断言会立刻报末位 token 不等。
+2. **变体 2（截断恰好删光所有受监督 token）**：当长 prompt 截到 `max_len` 后，`labels[1:]` 全为 `-100`，shift 后有效目标数 `n_valid == 0`。直接对单样本取 mean 会除零产生 `NaN`；单测必须断言预处理阶段**显式丢弃零监督样本并记入丢弃统计**（训练循环侧对全局 `N == 0` 的异常批同样跳过更新）。
+3. **变体 3（packing 跨样本目标泄漏）**：把样本 A 与样本 B 拼进同一序列、附带 `doc_ids`，断言凡是 `doc_ids[t] != doc_ids[t - 1]` 的样本首位置 `t`，其 `labels[t]` 必须为 `-100`——防止 shift 后样本 A 的最后一个 logit 去预测样本 B 的开头，同时复用第一篇 4.14 节的 block-diagonal attention 断言。
+
+![从部署入口反查训练样本：逐位前缀对齐与三个必失败变体](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261110-6.png)
+
+*图 5：上排是两轮单位换算样本在训练侧的 token 与 label 分布，下排是真实部署入口（`add_generation_prompt=True`）生成的前缀，绿色横条标出必须逐位相等的校验区间；底部三栏为三个必失败变体。*
+
+模板或框架升级之后重跑这套单测。label 整体错一位、模板分隔符被算进 loss、上一轮 user 被标成可训，loss 曲线都可以照常下降。长上下文全参 SFT 里，loss 正常而模型仍然是坏的，[《512K 上下文的全参 SFT》](/512K-Long-Context-SFT-Postmortem/)已经记过现场；mask 错了是同一类问题的短序列版本。
 
 ---
 
@@ -279,7 +304,7 @@ $$
 
 作用在哪些层上会改变结论。LoRA 原论文主要加在注意力的 query 和 value 投影上。[QLoRA](https://arxiv.org/abs/2305.14314) 报告，要追上全参微调，需要把增量加到所有线性层上，秩的大小反而没有那么关键。
 
-Llama 3 和 Tulu 3 公开的 SFT 设置是全参微调，两份报告都没有给出一套 SFT 用的 LoRA rank。没有这个数字，就不写 rank。
+Llama 3 和 Tulu 3 公开的 SFT 设置是全参微调，两份报告都没有给出一套 SFT 用的 LoRA rank。没有这个数字，就不写 rank。工程上若要比较 Full FT 与 LoRA，不要只拿「可训练参数不到 1%」作卖点，应按受控对照做决定：**固定同一底座、同一数据、同一有效监督 token 预算，但分别为两者扫出各自合适的学习率**（LoRA 的最优学习率通常高于 Full FT，强行共用全参学习率会让 LoRA 欠拟合），然后并排报四项结果：峰值训练显存、实测有效吞吐、目标任务分数与冻结通用保留切片的回退。
 
 ### 5.2 可回退性和显存
 
@@ -295,7 +320,7 @@ LoRA 在这件事上不是免费的保险，也不是没有作用。[Biderman �
 
 ![Full FT 与 LoRA：梯度同样来自 T，差别在写回哪片参数](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261110-3.png)
 
-*图 5：实线是模型交付与评测流程，虚线是来自损失集合 $$\mathcal{T}$$ 的反传梯度以及通用能力下滑时的配比回流。可训练与冻结写在节点文字里；LoRA 只把写回范围收窄到旁路低秩增量，不能省略右侧冻结通用切片上的 backward transfer 与 KL 检查。*
+*图 6：实线是模型交付与评测流程，虚线是来自损失集合 $$\mathcal{T}$$ 的反传梯度以及通用能力下滑时的配比回流。可训练与冻结写在节点文字里；LoRA 只把写回范围收窄到旁路低秩增量，不能省略右侧冻结通用切片上的 backward transfer 与 KL 检查。*
 
 ---
 
