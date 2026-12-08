@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 840" role="img" aria-labelledby="title desc">
+  <title id="title">SparseX-vLLM v1 侵入式改造全景与两条执行路径</title>
+  <desc id="desc">展示 SparseX 在 vLLM v1 0.11.0 中的五大改造模块：Entrypoint 标记展开与块对齐、BlockPool 虚拟块与冻结池、Worker 融合 Delta-RoPE Kernel、ModelRunner 静态路径与 qwen3.py 边界层动态重写 FlashAttention Metadata。</desc>
+  <defs>
+    <style>
+      .bg{fill:#FAF9F5}
+      .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:4}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:4}
+      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+      .dash{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:10 8;stroke-linecap:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:36px;fill:#141413}
+      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#FAF9F5;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#141413;text-anchor:middle}
+      .sw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#FAF9F5;text-anchor:middle}
+      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#141413}
+    </style>
+    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1800" height="840"/>
+  <text class="title" x="52" y="58">SparseX-vLLM v1 侵入式改造：不改 FlashAttention Kernel 的五步接入</text>
+  <path class="ink" d="M52 76C520 74 1280 78 1748 75" stroke-width="2.5"/>
+
+  <!-- Row 1: 4 Pipeline Stages -->
+  <!-- 1. Entrypoints -->
+  <rect class="orange" x="52" y="114" width="380" height="236" rx="18"/>
+  <text class="on" x="242" y="154">1. Entrypoint 预处理</text>
+  <text class="sw" x="242" y="186">serving_sparsex*.py</text>
+  <text class="sw" x="242" y="222">解析 &lt;|reuse_start/end|&gt; 嵌套 JSON</text>
+  <text class="sw" x="242" y="250">按 chat template 展开并去默认系统词</text>
+  <text class="sw" x="242" y="278">在复用边界插入 pad token 对齐块长</text>
+  <text class="sw" x="242" y="306">支持 recompute_ratio 前置重算偏移</text>
+
+  <!-- 2. KV Cache Manager & BlockPool -->
+  <rect class="blue" x="488" y="114" width="400" height="236" rx="18"/>
+  <text class="on" x="688" y="154">2. 双哈希查表与块池管理</text>
+  <text class="sw" x="688" y="186">kv_cache_manager.py / block_pool.py</text>
+  <text class="sw" x="688" y="222">前缀段：原生链式 Prefix Cache 查找</text>
+  <text class="sw" x="688" y="250">复用段：parent_hash=None + extra_keys</text>
+  <text class="sw" x="688" y="278">Virtual Block 仅存指针与旧位置，不占显存</text>
+  <text class="sw" x="688" y="306">Frozen Pool 逻辑固定块，ref=0 不入 free 队列</text>
+
+  <!-- 3. Scheduler & Output -->
+  <rect class="ivory" x="944" y="114" width="380" height="236" rx="18"/>
+  <text class="head" x="1134" y="154">3. Scheduler 输出扩展</text>
+  <text class="small" x="1134" y="186">scheduler.py / output.py</text>
+  <text class="small" x="1134" y="222">为命中虚拟块分配新物理块作载体</text>
+  <text class="small" x="1134" y="250">生成 block_mapping、old/new_positions</text>
+  <text class="small" x="1134" y="278">下发三态 prompt_token_ids_q_mask</text>
+  <text class="small" x="1134" y="306">与普通请求混排进同一调度步</text>
+
+  <!-- 4. Worker Delta-RoPE -->
+  <rect class="ivory" x="1380" y="114" width="368" height="236" rx="18"/>
+  <text class="head" x="1564" y="154">4. Worker 融合核搬运</text>
+  <text class="small" x="1564" y="186">gpu_worker.py / rope_realign_kernels.cu</text>
+  <text class="small" x="1564" y="222">前向执行前 collective_rpc 触发</text>
+  <text class="small" x="1564" y="250">单 kernel 融合 K ΔRoPE 旋转 + V 拷贝</text>
+  <text class="small" x="1564" y="278">grid(num_layers, num_pairs, block_size)</text>
+  <text class="small" x="1564" y="306">搬完后与原生 vLLM 物理块完全等价</text>
+
+  <path class="flow" d="M432 232L484 232" marker-end="url(#arrow)"/>
+  <path class="flow" d="M888 232L940 232" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1324 232L1376 232" marker-end="url(#arrow)"/>
+
+  <!-- Row 2: ModelRunner & Model Execution (Two Paths!) -->
+  <rect class="ivory" x="52" y="408" width="1696" height="380" rx="22"/>
+  <text class="head" x="900" y="450">5. 零自定义 Attention Kernel 的关键技巧：把非连续保留段拆成「虚拟子请求」喂给原生 FlashAttention</text>
+
+  <!-- Path A: boundary == -1 -->
+  <rect class="blue" x="88" y="478" width="760" height="222" rx="16"/>
+  <text class="on" x="468" y="514">路径 A：纯稀疏模式（--sparse-x-layer-boundary = -1）</text>
+  <text class="sw" x="468" y="546">在 gpu_model_runner.py 的 _prepare_inputs 阶段直接生效</text>
+  <text class="sw" x="468" y="578">只把 mask == 1 的非复用段喂进模型，每段连续区间 [s, e) 拆为一条虚拟子请求：</text>
+  <text class="sw" x="468" y="608">q_len = e - s ｜ seq_len = e ｜ 复用同一份 block_table 行</text>
+  <text class="sw" x="468" y="638">从 Layer 0 起即跳过全部复用段 Q 投影与 MLP，TTFT 最低</text>
+  <text class="sw" x="468" y="668">（约束：mask 跳变必须对齐 block_size，尾块必须全 1）</text>
+
+  <!-- Path B: boundary >= 0 -->
+  <rect class="green" x="952" y="478" width="760" height="222" rx="16"/>
+  <text class="on" x="1332" y="514">路径 B：Full+Sparse 混合模式（--sparse-x-layer-boundary ≥ 0）</text>
+  <text class="sw" x="1332" y="546">前 ℓ* 层在 ModelRunner 中展开为全量非前缀 prefill（受 max_num_batched_tokens 约束）</text>
+  <text class="sw" x="1332" y="578">在 qwen3.py 边界层执行 get_topk_token_indicies，选出最终保留索引</text>
+  <text class="sw" x="1332" y="608">原地调用 _apply_runtime_sparse_metadata 重写后续所有层的 query_start_loc / seq_lens /</text>
+  <text class="sw" x="1332" y="638">block_table / slot_mapping，并按索引裁剪 q, k, v 与 residual（关闭 cascade attention）</text>
+  <text class="sw" x="1332" y="668">后续层无缝复用原生 FlashAttention，末层按 _runtime_sparse_q_logits_indices 采样</text>
+
+  <!-- Arrow from Worker down into Model Execution -->
+  <path class="flow" d="M1564 350L1564 404" marker-end="url(#arrow)"/>
+
+  <!-- Bottom Footnote inside Row 2 -->
+  <text class="note" x="88" y="746">源码实装边界提醒：上述路径 B 的运行时边界层剪枝 hook 当前仅接在 qwen3.py；frozen 池在 scheduler.py 中支持保存与全量清空（DELETE ALL FROZEN BLOCKS），</text>
+  <text class="note" x="88" y="772">论文 §4.1 所述的 90% 水位自动 LRU 淘汰与更多模型后端（含 MoE 运行时 hook、guided decoding 兼容）仍属于后续工程补齐范围。</text>
+</svg>

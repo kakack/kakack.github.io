@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 800" role="img" aria-labelledby="title desc">
+  <title id="title">边界层 Sparse-Q 选块与 Overflow 外扩的数据流（含源码实现细节）</title>
+  <desc id="desc">展示从三态 mask 到 Judgement 过滤、因果曝光度归一化打分、Block 级 Top-K、Overflow 边界外扩，最终汇合成重算集合 R 的完整流程。</desc>
+  <defs>
+    <style>
+      .bg{fill:#FAF9F5}
+      .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:4}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:4}
+      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+      .dash{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:10 8;stroke-linecap:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:36px;fill:#141413}
+      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#FAF9F5;text-anchor:middle}
+      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:17px;fill:#141413;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#141413;text-anchor:middle}
+      .sw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#FAF9F5;text-anchor:middle}
+      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413}
+    </style>
+    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1800" height="800"/>
+  <text class="title" x="52" y="58">边界层选块流水线：从论文公式到源码里的四个工程修补</text>
+  <path class="ink" d="M52 76C520 74 1280 78 1748 75" stroke-width="2.5"/>
+
+  <!-- Input Mask -->
+  <rect class="blue" x="52" y="130" width="320" height="170" rx="18"/>
+  <text class="on" x="212" y="172">输入：三态 Token Mask</text>
+  <text class="sw" x="212" y="206">-1：原生 Prefix Cache 命中</text>
+  <text class="sw" x="212" y="234">0：SparseX 虚拟块命中</text>
+  <text class="sw" x="212" y="262">1：非复用段（天然 Sparse-Q）</text>
+
+  <!-- Upper Branch: Vertical Top-K -->
+  <rect class="ivory" x="436" y="114" width="380" height="206" rx="18"/>
+  <text class="head" x="626" y="152">1. 构造 Judgement 探针集</text>
+  <text class="small" x="626" y="186">① 剥离前缀 -1，仅在非前缀段上打分</text>
+  <text class="small" x="626" y="214">② 丢弃前 25%（按 block_size 对齐）</text>
+  <text class="small" x="626" y="242">③ 过滤长度 &lt; 32 的碎片非复用段</text>
+  <text class="small" x="626" y="270">④ 强制保留末尾 64 tokens（尾段兜底）</text>
+  <text class="small" x="626" y="298">（源码：build_minference_judgement_mask）</text>
+
+  <rect class="ivory" x="880" y="114" width="420" height="206" rx="18"/>
+  <text class="head" x="1090" y="152">2. 跨头打分 + 因果曝光度归一化</text>
+  <text class="small" x="1090" y="186">按 q_chunk=64 分块算 einsum(Q_chunk, K)</text>
+  <text class="small" x="1090" y="214">TP &gt; 1 时做 all_reduce，按总维度缩放</text>
+  <text class="small" x="1090" y="242">施加因果掩码后 softmax，跨 query 求和</text>
+  <text class="small" x="1090" y="270">除以可见 query 数 exposure（消除前部位置偏差）</text>
+  <text class="small" x="1090" y="298">（源码：estimate_vertical_key_scores）</text>
+
+  <rect class="green" x="1364" y="114" width="384" height="206" rx="18"/>
+  <text class="on" x="1556" y="154">3. Block 级 Top-K 选块</text>
+  <text class="sw" x="1556" y="190">按 block_size 对候选 token 分数求和</text>
+  <text class="sw" x="1556" y="218">排除已含 judgement 的块</text>
+  <text class="sw" x="1556" y="246">按 vertical_select_ratio（默认 0.1）</text>
+  <text class="sw" x="1556" y="274">整块选出垂直关键块 S_key</text>
+  <text class="sw" x="1556" y="302">（直接对齐 PagedAttention 块粒度）</text>
+
+  <!-- Lower Branch: Overflow -->
+  <rect class="ivory" x="436" y="378" width="864" height="156" rx="18"/>
+  <text class="head" x="868" y="418">并行分支：Overflow 边界外扩（替代高成本 Slash Pattern）</text>
+  <text class="small" x="868" y="454">对每段连续非复用区间 [s, e)，将其前后相邻各 1 个块（first_block - 1 与 last_block + 1）置 1</text>
+  <text class="small" x="868" y="484">跳过前缀命中区（mask != -1），无需全序列 K 投影即可补回拼接边界最易丢的局部依赖</text>
+  <text class="small" x="868" y="514">（源码：apply_overflow_to_sparse_mask）</text>
+
+  <!-- Merge Box -->
+  <rect class="orange" x="1364" y="378" width="384" height="156" rx="18"/>
+  <text class="on" x="1556" y="418">合并最终重算集合 R</text>
+  <text class="sw" x="1556" y="452">definitive_mask = overflow | topk</text>
+  <text class="sw" x="1556" y="482">仅保留 R 中的 token 进入后续层</text>
+  <text class="sw" x="1556" y="512">（注意力 + 残差 + MLP 同步裁剪）</text>
+
+  <!-- Arrows -->
+  <path class="flow" d="M372 215L432 215" marker-end="url(#arrow)"/>
+  <path class="flow" d="M212 300L212 456L432 456" marker-end="url(#arrow)"/>
+  <path class="flow" d="M816 217L876 217" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1300 217L1360 217" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1556 320L1556 374" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1300 456L1360 456" marker-end="url(#arrow)"/>
+
+  <!-- Bottom Takeaway Band -->
+  <rect class="ivory" x="52" y="590" width="1696" height="156" rx="18"/>
+  <text class="note" x="88" y="636">为什么开源源码比论文 Eq. (1)–(3) 多出这四步修补？</text>
+  <text class="note" x="88" y="670">1) 因果掩码天然让靠前的 Key 被更多 Query 看到，不做 exposure 归一化会把预算浪费在文首；2) 丢弃前 25% 探针减少早段噪声，强留末尾 64 tokens 守住最终提问；</text>
+  <text class="note" x="88" y="704">3) TP 场景先 all_reduce 再 softmax 保证多卡选块完全一致；4) Block 级 Top-K 避免碎 token 破坏 PagedAttention 连续段拆分。</text>
+</svg>
