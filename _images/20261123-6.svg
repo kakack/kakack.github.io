@@ -1,66 +1,119 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" role="img" aria-labelledby="title desc">
-  <title id="title">SparseX-vLLM v1 端到端数据流改造</title>
-  <desc id="desc">展示 SparseX 在 vLLM v1 0.11.0 上从 Entrypoint、KV Cache Manager / BlockPool、Scheduler、Worker Delta-RoPE 融合核到 Model Execution 的五步接入。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+  <title id="title">2,048-token 请求如何拆成 3 条虚拟子请求喂给原生 FlashAttention</title>
+  <desc id="desc">在 boundary 大于等于 0、ratio 取默认值 0.0 下，原始 2,048-token 请求经 Overflow 保留 [0,80)、[496,560)、[1968,2048) 共 224 个 Query，拆为 3 条虚拟子请求，通过 v_to_real=[0,0,0] 复制同一行 block_table 指向同一批物理 KV 块。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}
       .ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
-      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:3.5}
-      .orange{fill:#D97757;stroke:#141413;stroke-width:3.5}
-      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:3.5}
-      .green{fill:#788C5D;stroke:#141413;stroke-width:3.5}
-      .flow{fill:none;stroke:#141413;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
-      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:30px;fill:#141413}
-      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413;text-anchor:middle}
-      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#FAF9F5;text-anchor:middle}
-      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:18px;fill:#141413;text-anchor:middle}
-      .sw{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:18px;fill:#FAF9F5;text-anchor:middle}
+      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:3}
+      .orange{fill:#D97757;stroke:#141413;stroke-width:3}
+      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:3}
+      .green{fill:#788C5D;stroke:#141413;stroke-width:3}
+      .sand{fill:#E6E2D8;stroke:#141413;stroke-width:2.5}
+      .flow{fill:none;stroke:#141413;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+      .dash{fill:none;stroke:#141413;stroke-width:2.8;stroke-dasharray:8 6;stroke-linecap:round}
+      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:29px;fill:#141413}
+      .sec{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#141413}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:18px;fill:#FAF9F5;text-anchor:middle}
+      .lbl{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:middle}
+      .lbll{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413}
+      .mono{font-family:'SF Mono',Menlo,Consolas,monospace;font-weight:600;font-size:17px;fill:#141413}
+      .monoc{font-family:'SF Mono',Menlo,Consolas,monospace;font-weight:700;font-size:17px;fill:#141413;text-anchor:middle}
+      .monow{font-family:'SF Mono',Menlo,Consolas,monospace;font-weight:700;font-size:17px;fill:#FAF9F5;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:17px;fill:#141413}
+      .hi{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:17px;fill:#D97757}
     </style>
     <marker id="arrow" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse">
-      <path d="M2 2L12 7L2 12" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M2 2L12 7L2 12" fill="none" stroke="#141413" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
   </defs>
 
-  <rect class="bg" width="1200" height="540"/>
-  <text class="title" x="36" y="48">SparseX-vLLM v1 端到端数据流：五步侵入式接入</text>
+  <rect class="bg" width="1200" height="760"/>
+  <text class="title" x="36" y="48">走查（ratio=0.0）：2,048-token 压成 224 Query 喂给 FlashAttention</text>
   <path class="ink" d="M36 64L1164 64" stroke-width="2.5"/>
 
-  <!-- Row 1: 3 boxes -->
-  <rect class="orange" x="36" y="96" width="340" height="176" rx="16"/>
-  <text class="on" x="206" y="136">1. Entrypoint 预处理</text>
-  <text class="sw" x="206" y="172">展开 &lt;|reuse_*|&gt; 嵌套 JSON</text>
-  <text class="sw" x="206" y="204">复用边界 + 消息尾插入 padding</text>
-  <text class="sw" x="206" y="236">最外层区间前置重算偏移</text>
+  <!-- Step 1: Original 2048 sequence -->
+  <text class="sec" x="36" y="100">① 原始 2,048-token 请求经 Overflow 外扩后的 3 段重算区间，其余位置直接读对齐缓存 KV</text>
+  <rect class="orange" x="36" y="116" width="144" height="52" rx="10"/>
+  <text class="on" x="108" y="148">[0, 80)</text>
 
-  <rect class="blue" x="430" y="96" width="340" height="176" rx="16"/>
-  <text class="on" x="600" y="136">2. 双哈希表与块池</text>
-  <text class="sw" x="600" y="172">前缀段走原生 Prefix Cache</text>
-  <text class="sw" x="600" y="204">复用段查 Virtual Hash (B, e)</text>
-  <text class="sw" x="600" y="236">Frozen 块 ref=0 不回 free 队列</text>
+  <rect class="sand" x="186" y="116" width="234" height="52" rx="10"/>
+  <text class="lbl" x="303" y="148">缓存跳过 [80, 496)</text>
 
-  <rect class="ivory" x="824" y="96" width="340" height="176" rx="16"/>
-  <text class="head" x="994" y="136">3. Scheduler 输出</text>
-  <text class="small" x="994" y="172">为命中虚拟块分配新物理块</text>
-  <text class="small" x="994" y="204">下发 block_mapping 与新旧位置</text>
-  <text class="small" x="994" y="236">生成三态 prompt_token_ids_q_mask</text>
+  <rect class="green" x="426" y="116" width="150" height="52" rx="10"/>
+  <text class="on" x="501" y="148">[496, 560)</text>
 
-  <path class="flow" d="M376 184L426 184" marker-end="url(#arrow)"/>
-  <path class="flow" d="M770 184L820 184" marker-end="url(#arrow)"/>
+  <rect class="sand" x="582" y="116" width="424" height="52" rx="10"/>
+  <text class="lbl" x="794" y="148">缓存跳过 [560, 1968)</text>
 
-  <!-- Row 2: 2 boxes (right to left or left to right? Clean snake arrow down to left -> right!) -->
-  <rect class="ivory" x="36" y="330" width="530" height="176" rx="16"/>
-  <text class="head" x="301" y="370">4. Worker 融合核（step 内，前向前 RPC）</text>
-  <text class="small" x="301" y="408">单次 Launch 融合 K 增量 RoPE 旋转 + V 拷贝</text>
-  <text class="small" x="301" y="440">grid(num_layers, num_pairs, block_size)</text>
-  <text class="small" x="301" y="472">新块沿用原生布局与生命周期（数值为近似复用）</text>
+  <rect class="orange" x="1012" y="116" width="152" height="52" rx="10"/>
+  <text class="on" x="1088" y="148">[1968, 2048)</text>
 
-  <rect class="orange" x="626" y="330" width="538" height="176" rx="16"/>
-  <text class="on" x="895" y="370">5. ModelRunner 与原生 FlashAttention</text>
-  <text class="sw" x="895" y="408">将非连续保留区间 [s, e) 拆为多条虚拟子请求</text>
-  <text class="sw" x="895" y="440">重写 query_start_loc / seq_lens / block_table</text>
-  <text class="sw" x="895" y="472">不改 FlashAttention CUDA Kernel（两条路径见图 7）</text>
+  <!-- Step 2: Packed 224-token Q tensor -->
+  <path class="flow" d="M108 168L108 214" marker-end="url(#arrow)"/>
+  <path class="flow" d="M501 168L501 214" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1088 168L1088 200L690 200L690 214" marker-end="url(#arrow)"/>
 
-  <!-- Connector from box 3 bottom -> mid -> box 4 top -->
-  <path class="flow" d="M994 272L994 300L301 300L301 326" marker-end="url(#arrow)"/>
-  <path class="flow" d="M566 418L622 418" marker-end="url(#arrow)"/>
+  <text class="sec" x="36" y="246">② index_select 打包后的活跃 Query 张量（总长 224）与重写后的 query_start_loc</text>
+  <rect class="orange" x="36" y="264" width="244" height="52" rx="10"/>
+  <text class="monow" x="158" y="296">行 0..79 (q=80)</text>
+  <rect class="green" x="286" y="264" width="212" height="52" rx="10"/>
+  <text class="monow" x="392" y="296">行 80..143 (q=64)</text>
+  <rect class="orange" x="504" y="264" width="256" height="52" rx="10"/>
+  <text class="monow" x="632" y="296">行 144..223 (q=80)</text>
+
+  <rect class="ivory" x="776" y="260" width="388" height="60" rx="12"/>
+  <text class="monoc" x="970" y="286">query_start_loc = [0, 80, 144, 224]</text>
+  <text class="small" x="826" y="310">slot_mapping 同步按 224 个索引裁剪</text>
+
+  <!-- Step 3: Left = Virtual Sub-requests table, Right = Shared Physical KV Blocks -->
+  <text class="sec" x="36" y="366">③ 原地重写 Metadata：3 条虚拟子请求共享同一批物理 KV 块</text>
+
+  <!-- Left box: 3 virtual rows -->
+  <rect class="ivory" x="36" y="384" width="644" height="252" rx="16"/>
+  <text class="lbll" x="56" y="418">虚拟子请求表（v_to_real = [0, 0, 0]，复制 3 行相同块表）</text>
+
+  <!-- Row 0 -->
+  <rect class="orange" x="56" y="438" width="96" height="44" rx="8"/>
+  <text class="monow" x="104" y="466">vReq 0</text>
+  <text class="mono" x="164" y="466">q=80 seq=80</text>
+  <rect class="blue" x="336" y="438" width="324" height="44" rx="8"/>
+  <text class="monow" x="498" y="466">block_table[0]: [B0..B127]</text>
+
+  <!-- Row 1 (highlighted!) -->
+  <rect class="green" x="56" y="502" width="96" height="44" rx="8"/>
+  <text class="monow" x="104" y="530">vReq 1</text>
+  <text class="mono" x="164" y="530">q=64 seq=560</text>
+  <rect class="blue" x="336" y="502" width="324" height="44" rx="8"/>
+  <text class="monow" x="498" y="530">block_table[0]: [B0..B127]</text>
+
+  <!-- Row 2 -->
+  <rect class="orange" x="56" y="566" width="96" height="44" rx="8"/>
+  <text class="monow" x="104" y="594">vReq 2</text>
+  <text class="mono" x="164" y="594">q=80 seq=2048</text>
+  <rect class="blue" x="336" y="566" width="324" height="44" rx="8"/>
+  <text class="monow" x="498" y="594">block_table[0]: [B0..B127]</text>
+
+  <!-- Right box: Physical KV Cache Blocks -->
+  <rect class="ivory" x="752" y="384" width="412" height="252" rx="16"/>
+  <text class="lbll" x="774" y="418">原请求的物理 KV 块（同一份显存，块长 16）</text>
+
+  <rect class="blue" x="774" y="440" width="368" height="48" rx="10"/>
+  <text class="on" x="958" y="470">B0..B30（0–79 新写，80–495 缓存）</text>
+
+  <rect class="green" x="774" y="500" width="368" height="48" rx="10"/>
+  <text class="on" x="958" y="530">B31..B34（位置 496–559，写入新 KV）</text>
+
+  <rect class="blue" x="774" y="560" width="368" height="48" rx="10"/>
+  <text class="on" x="958" y="590">B35..B127（中间缓存，尾段新写）</text>
+
+  <!-- Converging arrows from all 3 identical block_table rows into the shared physical pool -->
+  <path class="flow" d="M660 460L706 460L706 524"/>
+  <path class="flow" d="M660 588L706 588L706 524"/>
+  <path class="flow" d="M660 524L748 524" marker-end="url(#arrow)"/>
+
+  <!-- Bottom callout explaining vReq 1 -->
+  <rect class="ivory" x="36" y="660" width="1128" height="76" rx="14"/>
+  <text class="hi" x="60" y="692">核心看 vReq 1（中间段）：第 80–143 行对应原位置 496–559，seq_len=560；三段合计写入 B0–B4、B31–B34、B123–B127。</text>
+  <text class="small" x="60" y="722">右对齐因果掩码下，位置 496 可见 0..496，位置 559 可见 0..559；其中 0..79 为本轮重算，80..495 沿用对齐缓存。</text>
 </svg>

@@ -62,7 +62,7 @@
   <line class="ink" x1="84" y1="476" x2="400" y2="476" stroke-width="2"/>
   <text class="axis" x="242.0" y="528">TTFT (s，对数轴)</text>
   <circle cx="337.5" cy="217.7" r="8.5" fill="#3D3D3A" stroke="#141413" stroke-width="2.5"/>
-  <text class="ptlab" x="325.5" y="201.7" text-anchor="end">0.68 (9.23s)</text>
+  <text class="ptlab" x="388.0" y="246.0" text-anchor="end">0.68 (9.23s)</text>
   <circle cx="146.8" cy="227.7" r="10" fill="#D97757" stroke="#141413" stroke-width="2.5"/>
   <text class="ptlabh" x="160.8" y="213.7" text-anchor="start">0.67 (0.87s)</text>
   <circle cx="124.5" cy="257.5" r="8.5" fill="#788C5D" stroke="#141413" stroke-width="2.5"/>
