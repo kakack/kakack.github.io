@@ -21,11 +21,17 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# Python
+.venv/
+__pycache__/
+
 # Vibe coding / AI IDE (OpenClaw, Cursor, etc.)
 .openclaw_sandbox/
 .openclaw/
 .cursor/
 .codex/
+.claude/
+_editorial/
 
 # Other IDEs / editors
 .idea/

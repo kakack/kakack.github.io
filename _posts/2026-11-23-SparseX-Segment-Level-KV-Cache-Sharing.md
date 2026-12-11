@@ -2,7 +2,7 @@
 
 layout: post
 tags: [LLM, AI Infra, Inference, KV Cache, vLLM]
-title: SparseX：多花 0.39 秒重算哪些 token，以及怎样不改 FlashAttention 塞进 vLLM
+title: 走出 Prefix Cache：SparseX 的段级 KV 复用与 vLLM 实现
 date: 2026-11-23
 author: Kyrie Chen
 comments: true
