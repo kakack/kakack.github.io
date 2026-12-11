@@ -32,10 +32,6 @@ footer-links:
   facebook: kyriiiec
   weibo: kakack
 footer-text: Copyright (c) 2026 Let's talk with the world.
-disqus: kakack
-
-# 未启用时可留空或注释，启用时填写 ID 即可
-# google_analytics: UA-XXXXXXXXX-X
 utteranc:
   repo: kakack/kakack.github.io
 permalink: /:title/
