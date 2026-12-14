@@ -11,28 +11,51 @@ pinned: false
 
 ---
 
-在同一个聊天窗口里连续追问，[vLLM 的 Prefix Cache](/Inside-vLLM-and-KV-Cache/) 能直接省掉大部分 prefill 计算：只要历史从位置 0 开始逐块一致，就能按块共享。但到了长记忆问答、RAG 或多 Agent 协作场景，这个前提经常失效。
+同一份两万 token 的文档，昨天给模型读过一遍，今天换个问题再发过去，vLLM 有时候还是得从头算。
 
-[SparseX 仓库](https://github.com/MemTensor/SparseX)里的 LongMemEval 示意脚本 `example_lme.py` 展示了典型用法。脚本先循环把用户过去的多场对话逐一发给模型，每次只生成 1 个 token（`max_tokens=1`），返回值连变量都没接，目的只是让 prefill 算出的 KV 留在块池里。等旧对话全部发完，正式提问才换上新的 system prompt，在用户消息里以 `Here are the chat histories:` 开头，拼上刚才那批聊天记录，末尾附上当天日期和问题。
+比如昨天的输入是系统指令、文档 A、文档 B 和问题；今天检索结果换了顺序，B 排到了 A 前面，或者开头换了一句新的系统指令。两份文档一个字没动，[vLLM 的 Automatic Prefix Caching](/Inside-vLLM-and-KV-Cache/)（按块链式哈希）和 SGLang 的 RadixAttention（前缀树）却只能在第一处差异停下——差异位置之前已匹配的完整前缀还能复用，后面的历史哪怕完全相同，也无法通过这条前缀链继续命中。
 
-开头换了，原生 Prefix Cache 在第一处差异就会停下。哪怕后面有几万个 token 与块池里的历史完全相同，也只能全部重算。
+在长输入、短输出的 RAG、长记忆问答和多 Agent 协作里，prefill 往往主导了首字延迟（TTFT）与算力成本。在同模型、同 KV 格式、上下文完全一致且缓存仍驻留的条件下，Prefix Cache 可以直接共享原有物理块、不额外拷贝显存也不引入精度损失；一旦历史内容出现在非前缀位置，就需要把复用粒度从“前缀”下沉到“任意位置的文本段”。下面结合我们做的 [SparseX（arXiv:2606.01751v2）](https://arxiv.org/abs/2606.01751v2) 及本文核对的 SparseX vLLM 0.11.0 代码实现，拆解这套段级 KV 复用方案的设计与工程细节。
 
-做 [SparseX（arXiv:2606.01751v2）](https://arxiv.org/abs/2606.01751v2) 时，我负责立题和 vLLM 的系统集成架构，Sparse-Q 等算法细节由团队一起讨论，具体代码与实验主要由一作完成。从最终实现看，这套接入 vLLM v1（0.11.0）的方案保留了三个约束：不另建独立显存池，和原生 Prefix Cache 共用物理块；不挂额外打分小模型；不改 FlashAttention 内核。
+<!-- more -->
 
-一条请求在引擎里的执行分成四步：
+## 一、非前缀 KV 复用的问题与已有方法
+
+脱离前缀假设后，把块池里算过的历史 KV 拼进新请求，需要面对两个核心问题：
+
+1. **位置相位错位**：主流模型使用 RoPE，缓存下来的 Key 已经乘过旧绝对位置的旋转矩阵。位置变化后，未重新对齐的缓存 Key 与新 Query 之间的相对位置关系会错乱。
+2. **跨段上下文变化**：历史段在旧前文下算出 hidden state，换到新上下文后缺少与新指令、其他复用段之间的跨段交互，直接复用在多跳推理或状态追踪任务上容易掉点。
+
+围绕如何以较低代价恢复跨段上下文交互，已有工作大致探索了下面几条路径：
+
+| 方法 | 如何处理跨段上下文变化 |
+| --- | --- |
+| EPIC | `LegoLink` 重算除首块外各段开头少量 token，缓解独立编码造成的 attention sink |
+| KVCOMM | 维护在线锚点池，预测共享文本在不同前缀下的 KV 偏移并在线修正 |
+| CacheClip | 用辅助小模型末层注意力预测重要位置，结合共享前缀和局部分组做局部重算 |
+| CacheBlend | 利用相邻层 KV 偏差的相关性，从浅层开始逐层缩小重算候选集（Gradual Filtering） |
+| KVLink | 引入可训练的跨段连接 token，通过微调让模型适应独立编码后的文档拼接 |
+
+不同路线的近似前提和工程代价各有侧重：EPIC 主要依赖少量局部位置的重算补偿独立编码误差；KVCOMM 的修正效果取决于锚点对当前上下文偏移的预测能力；CacheClip 需要服务侧额外维护一套辅助模型及其推理流程（其 v2 论文尝试把辅助推理放到空闲 CPU 上以减少对主模型 GPU 资源的占用，高并发下的调度开销仍需按实际部署评估）。
+
+与 SparseX 技术选择关系最直接的，是 **CacheBlend** 和稀疏注意力工作 **MInference**。CacheBlend 不引入辅助模型，还能把选择性重算与缓存加载做成流水线；不过，如果某个位置的重要性到较深层才显现，浅层筛选有可能提前把它排除。MInference 则从 Query 侧入手，用尾部 Query 和全序列 Key 估计垂直（Vertical）与斜线（Slash，对应注意力矩阵中特定相对偏移的对角模式，既可能落在局部邻域也可能出现在更远位置）注意力模式来加速 prefill。
+
+**SparseX** 借用了从 Query 侧估计重要 Key 的思路：在交错复用请求里，新指令、中间衔接语和用户问题本来就要算 Query。SparseX 从非复用位置中构造一组打分 Query（结合尾部补位和短区间过滤），在边界层估计历史位置的重要性，按块选择部分缓存重新计算；局部连续性则通过 **Overflow** 处理（每个非复用区间向两侧各扩一个块），省去额外构造 Slash 模式的过程。需要注意的是，本文核对的 hybrid 实现仍会在边界层完成整段非前缀输入的完整 QKV 投影。
+
+做 SparseX 时，我负责立题和 vLLM 的系统集成架构，Sparse-Q 等算法细节由团队一起讨论，具体代码与实验主要由一作完成。从最终的 SparseX vLLM 0.11.0 实现看，整套接入保留了三个工程约束：不另建独立显存池，和原生 Prefix Cache 共用物理块；不挂额外打分小模型；不改 FlashAttention 内核。
+
+代码附带的 LongMemEval 示意脚本 `example_lme.py` 展示了客户端的两阶段用法：第一阶段循环把用户过去的每场对话发给模型，只生成 1 个 token（`max_tokens=1`），返回值连变量都没接，目的只是让 prefill 算出的 KV 留在块池里；第二阶段正式提问时换掉 system prompt，在用户消息里以 `Here are the chat histories:` 开头拼上旧对话，末尾附上当天日期和问题。请求进入 vLLM 后，整条执行链路分成四步：
 
 ```text
 1. 入口与块池   展开复用段、按块对齐，用不依赖前一块的虚拟哈希找回旧块
 2. 前向前搬运   分配新请求私有块，融合 CUDA 核一次读写完成拷贝与 Delta-RoPE 旋转
-3. 边界层选块   前几层稠密前向更新浅层状态，边界层借新 Query 给历史块打分并叠加接缝外扩
+3. 边界层选块   前几层稠密前向更新浅层状态，边界层借打分 Query 选块并叠加接缝外扩
 4. 稀疏前向     把不连续的保留位置拆成多段连续区间，改写 metadata 喂给原生 FlashAttention
 ```
 
-下面按公开仓库里的 vLLM 0.11.0 代码（稠密版 Qwen3、BF16 KV、FlashAttention、普通 `EngineCore.step()`，开启前缀缓存且单步完成 prefill），拿一条 2,048-token 请求走完整条链路。它的“长度”会依次经过 **2,048 → 调度 160 → 边界前展开 2,048 → 第 8 层裁剪为 224**。
+下面按本文核对的 SparseX vLLM 0.11.0 实现（稠密版 Qwen3、BF16 KV、FlashAttention、普通 `EngineCore.step()`，开启前缀缓存且单步完成 prefill），拿一条 2,048-token 请求走完这四步。它的“长度”会依次经过 **2,048 → 调度 160 → 边界前展开 2,048 → 第 8 层裁剪为 224**。
 
-<!-- more -->
-
-## 一、脱离前缀链：段对齐与虚拟块索引
+## 二、段对齐与虚拟块索引
 
 假设新请求里拼进了两段先前算过的历史会话 A 和 B，前面换了新的系统指令，两段之间插了一小段新内容，最后是当天日期和问题。设 `block_size = 16`，经过聊天模板展开和块对齐后，各段区间如下（左闭右开，总长 2,048）：
 
@@ -61,9 +84,9 @@ segment_key = H(NONE_HASH,   token_ids, namespace)
 
 设本例普通前缀命中为 0，段首额外重算关闭，A 和 B 全部命中，共 $$28 + 90 = 118$$ 块（**1,888 个 token**）。调度器扣掉这部分后，`num_scheduled_tokens` 只剩 `64 + 32 + 64 = 160`。但在 `allocate_slots` 分配槽位时，调度器又把差值 `delta = 1,888` 加了回来，为新请求配齐 128 个物理块。
 
-## 二、把旧 Key 搬到新位置：Delta-RoPE、显存账与上下文误差
+## 三、Delta-RoPE、显存成本与上下文误差
 
-命中旧块后不能直接把块号放进新请求的 `block_table`。旧 Key 在原请求里已经乘过旧绝对位置的 RoPE 旋转矩阵，位置错位会打乱相对距离；原地修改旧块又会破坏其他共享请求或后续前缀命中。
+命中旧块后不能直接把块号放进新请求的 `block_table`，也不能原地修改旧块，否则会破坏其他共享请求或后续前缀命中。
 
 假定缓存 A 时它在旧请求里从位置 96 开始，本次落到位置 64，整段前移 32 格。A 的倒数第二块由 `[512, 528)` 搬到 `[480, 496)`，块内偏移 15 的 token 从位置 **527** 移到了 **495**。
 
@@ -126,11 +149,9 @@ $$
 
 词频提取（CWE）上直接复用只掉 2 个点，变量追踪（VT）却从 1.00 跌到 0.45。[附录 B.3](https://arxiv.org/pdf/2606.01751v2#page=28)（p.28–29, Fig. 10）写明，VT 建缓存时已经把完整的 16K 赋值链连在一起读过，当时正文前面没有任务指令；第二阶段才在前面加上追踪变量的指令和目标初值，末尾再要求列出答案。直接复用把 16K 正文的 KV 冻结在了无任务指令的状态，末尾的问题仍然能读到完整赋值链，但正文里的中间表示已经固定，失去了结合新任务指令逐层更新的机会（论文未对任务前缀做单变量消融，55 个点里各项因素的占比尚不能拆分）。
 
-## 三、选哪些块重算：边界层、Sparse-Q 与两个 0.1
+## 四、Sparse-Q 与选择性重算
 
-选择性重算的一条思路（如 CacheBlend）是在第 1 层比较新旧 KV 偏差，挑变化大的位置重算。[论文 Fig. 5 和 Fig. 6](https://arxiv.org/pdf/2606.01751v2#page=12) 在 Qwen3-30B-A3B 上做了一组 NIAH 逐层探针：把提问从含答案的句子前面挪到后面，按 KV 偏差标出答案的红框层号从 **Layer 3 漂到 Layer 14**。在因果掩码下，答案位置读不到排在后面的问题，KV 偏差受 prompt 布局影响很大。改看尾部 Query 分配给各 Key 的垂直注意力分数（Fig. 6），两种布局下标出的分别是 **Layer 7 和 Layer 6**。
-
-SparseX 把 MInference 的固定尾部 `last-Q` 扩展成 **Sparse-Q**：交错复用请求里的新指令、中间衔接语和用户问题本来就要算 Query，直接拿这些非复用 Query 给历史位置打分，不需要额外模型。MInference 用来补局部窗口的 slash pattern 需要对全序列做 K 投影，SparseX 改成了更轻的 **Overflow**，把每个连续非复用区间向左右各外扩 1 个 block。
+为了检验“KV 偏差”与“尾部 Query 注意力”两类选词信号在不同 prompt 布局下的稳定性，[论文 Fig. 5 和 Fig. 6](https://arxiv.org/pdf/2606.01751v2#page=12) 在 Qwen3-30B-A3B 上做了一组 NIAH 逐层探针：把提问从含答案的句子前面挪到后面，按 KV 偏差标出答案的红框层号从 **Layer 3 漂到 Layer 14**；改看尾部 Query 分配给各 Key 的垂直注意力分数，两种布局下标出的分别是 **Layer 7 和 Layer 6**。在因果掩码下，答案位置读不到排在后面的问题，而下游 Query 天生能看到全部历史（这组探针验证的是两类信号对布局的敏感性，不等同于对完整 CacheBlend 逐层筛选算法的反证）。
 
 把 `--sparse-x-layer-boundary` 设为 8（0 起下标）。`GPUModelRunner` 看到动态边界已开启且存在段命中，会把调度器排进来的 160 个待算位置重新展开回 2,048 行，并在这一步按展开后的总行数检查 `max_num_batched_tokens`。层 0 到 7 跑完整 2,048 行稠密前向；第 8 层同样先对 2,048 行完成 `qkv_proj`、QK-Norm 和 RoPE，再进入 `sparse_q_vertical_selector.py`。
 
@@ -150,7 +171,7 @@ $$
 
 这里有三个实现细节值得留意：存在普通前缀命中时，打分只在非前缀切片上计算，softmax 分母从 `prefix_cached_len` 起算而非 0；除以 `exposure` 只校正可见次数，晚出现 Query 分母更长带来的概率稀释仍然存在，且高注意力分数只是相关性启发式，不保证等价于重算偏差最大；即使 `--sparse-x-vertical-select-ratio` 设为 0，`get_topk_token_indicies` 仍会完整执行 `estimate_vertical_key_scores`，直到 `select_top_blocks_from_scores` 算出预算为 0 块才返回空选集，拿 0 和 0.1 两组耗时相减测不出打分成本。
 
-仓库里常同时出现两个 `0.1`，作用时机完全不同：
+这份代码里常同时出现两个 `0.1`，作用时机完全不同：
 
 - **模型内选块（`--sparse-x-vertical-select-ratio 0.1`）**：先看 `ratio = 0` 的基线，此时只保留 Overflow，三段新内容各向左右扩一块，得到 `[0, 80)`、`[496, 560)`、`[1968, 2048)` 共 **224 行**（14 块）。把比例改成 `0.1` 后，候选数按 `judgement_mask == 0` 计为 `2048 - 96 = 1,952`（含开头 64 行指令），块预算向下取整得 `floor(1952 × 0.1 / 16) = 12` 块。最终重算集是 Overflow 与 Top-K 的并集：
 
@@ -166,7 +187,7 @@ $$
 
 如果不传启动参数，`ModelConfig` 默认 `sparse_x_layer_boundary = -1`、`sparse_x_vertical_select_ratio = 0.0`。这会走 `GPUModelRunner` 的静态分支，直接只算原始 `mask == 1` 的 160 行，不做前几层稠密计算，也不做 Overflow 和 Top-K，单凭 `-1` 还对应不上论文里标为 `w/o hybrid` 的实验结果。
 
-## 四、不改 FlashAttention 一行代码：虚拟子请求与算力账
+## 五、虚拟子请求与 Attention 计算量
 
 回到 `ratio = 0, recompute_ratio = 0` 的 224 行结果。第 8 层要算的位置分成三段不连续区间：`[0, 80)`、`[496, 560)`、`[1968, 2048)`，中间隔着 416 行和 1,408 行。
 
@@ -226,9 +247,32 @@ Attention 和 `o_proj` 返回后，`Qwen3DecoderLayer` 在 `post_attention_layer
 
 选择器生成的分数数量已经达到裁剪后单层主注意力可见位置对数的 **99.4%**。两边的头归约方式、数据类型（FP32）、是否做 Value 聚合以及 kernel 实现都不同，不能直接据此换算耗时；但这个对比说明了边界层架构的核心摊销逻辑：选择器只在第 8 层运行一次，选出的结果从第 8 层一直用到第 63 层，共覆盖 56 层 Attention。另外，尾部子请求 `vReq 2` 仍需遍历全部 2,048 个位置的 KV，若开启 `ratio=0.1` 拆出十余条短子请求，靠后的各段都会重复读取前缀 KV，实际 HBM 流量与 L2 命中取决于 kernel 分块和调度，不能由 9.42% 直接反推。
 
-## 五、公开版源码里的工程边界与暗坑
+## 六、论文实验效果与性能口径
 
-对照公开仓 `SparseX/vllm-0.11.0` 的完整调用链，有几处上线前必须先处理的缺陷与限制。
+看 [论文 Table 1](https://arxiv.org/pdf/2606.01751v2#page=19) 在 8×RTX 4090、vLLM v1 0.11.0、GPT-5.1 评分下的多轮长对话结果：
+
+![多轮长对话（Table 1）质量与对数 TTFT 的 Pareto 权衡](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261123-4.png)
+
+其中 Qwen3-32B 在 LOCOMO 上的完整对照如下：
+
+| 方法 | 首 token 延迟（TTFT） | 得分 |
+| --- | ---: | ---: |
+| 全量重算 | 9.23 s | 0.68 |
+| 直接复用（naive reuse） | 0.48 s | 0.54 |
+| EPIC | 0.59 s | 0.55 |
+| CacheBlend | 1.32 s | 0.60 |
+| SparseX（未开 hybrid） | 0.66 s | 0.64 |
+| SparseX（开启 hybrid） | 0.87 s | 0.67 |
+
+开启 hybrid 的 SparseX 将 TTFT 降至全量重算的 **9.43%**（约 **10.6 倍**加速），得分从 0.68 到 0.67；相对直接复用多花 0.39 秒，把得分从 0.54 拉回 0.67。在 Qwen3-30B-A3B-Instruct-2507 上，LongMemEval 的上下文更长，开启 hybrid 相比未开多花了 0.98 秒（1.15 s → 2.13 s），得分从 0.56 到 0.60（全量重算 15.58 s、0.56）。[多智能体实验（Table 3）](https://arxiv.org/pdf/2606.01751v2#page=21)只报告质量、未报告 TTFT，且部分任务有回落（如 Qwen2.5-72B 在 MAD 的 GPQA 上，Vanilla 为 47.32，开启 hybrid 为 44.42）。
+
+把全量重算的 9.23 秒平均分给 64 层，每层约 144 毫秒。按前文第 8 层切换（12.5%，落在论文 §3.4 给大模型 10%–15% 的经验范围）粗算，仅前八层就要约 **1.15 秒**，已超过整条请求的 0.87 秒；表里开启 hybrid 比未开也只多了 0.21 秒。这种均摊包含了非层开销且假设各层耗时相同，不能当作严格下限，但它说明一点：Table 1 并未给出对应的精确边界层号、选块比例、TP 度数和代码提交，本文用 SparseX vLLM 0.11.0 实现走查的 `boundary=8` 只能验证当前代码路径，无法反推 0.87 秒的运行配置。
+
+另外，论文实验分两轮，第一轮建缓存的开销没有计入 Table 1 的 TTFT。落到实际服务里，收益取决于历史 KV 是否已在之前的在线对话中自然产生，或者能否被后续多次查询反复摊销；如果每次都是冷启动从数据库捞出历史、发一轮 `max_tokens=1` 预热、问完一句就结束，两轮合计的时间未必合算。
+
+## 七、代码实现的工程边界与并发问题
+
+对照本文核对的 SparseX vLLM 0.11.0 完整调用链，有几处上线前必须先处理的缺陷与限制。
 
 ### 采样下标错位与无钩子模型
 
@@ -238,7 +282,7 @@ Attention 和 `o_proj` 返回后，`Qwen3DecoderLayer` 在 `post_attention_layer
 
 `qwen3.py:179-180` 有一条 `keep_local_idx.numel() == 0` 时退回全选的保护分支，但只要前面已有非复用区间让保留集非空（本例已有 144 行），就不会触发兜底，最终保留的最后一个位置停在中间（如 559，开了 `ratio=0.1` 最多也到 1,983），采样下标指向了错误位置。这与 [论文 Algorithm 1](https://arxiv.org/pdf/2606.01751v2#page=26) 在尾部全复用且缺少可见 Sparse-Q 时把尾部兜底集直接并入重算集不同。常规对话因模板追加了 generation prompt，尾部通常落入非复用块，但仅靠 `add_generation_prompt=False` 也不是充分触发条件，还需同时满足末块实际命中虚拟缓存、距上一个非复用段超过 1 块且前面保留集非空。
 
-第二种情形发生在**所有非前缀行都被保留且连续**时。`qwen3.py:449-453` 只在 `selected_indices.numel() < positions_for_rope.shape[0] or has_disjoint_runs` 为真时才重写元数据。如果一条 128-token 请求中间 `[48, 80)` 命中（调度 96 行），两端 Overflow 恰好把空洞填满，模型不写 `_runtime_sparse_q_logits_indices`，Runner 会沿用调度阶段算出的 `96 - 1 = 95` 而非 `127`。同样的错位也影响无钩子模型：公开仓的运行时裁剪**仅接入稠密版 `qwen3.py`**，`qwen3_moe.py`（正是 `example_lme.py` 写的 30B-A3B）、`qwen2.py` 和 `llama.py` 都没有剪枝钩子，强开 `boundary >= 0` 会让 Runner 展开输入却沿用旧采样下标。
+第二种情形发生在**所有非前缀行都被保留且连续**时。`qwen3.py:449-453` 只在 `selected_indices.numel() < positions_for_rope.shape[0] or has_disjoint_runs` 为真时才重写元数据。如果一条 128-token 请求中间 `[48, 80)` 命中（调度 96 行），两端 Overflow 恰好把空洞填满，模型不写 `_runtime_sparse_q_logits_indices`，Runner 会沿用调度阶段算出的 `96 - 1 = 95` 而非 `127`。同样的错位也影响无钩子模型：这份代码的运行时裁剪**仅接入稠密版 `qwen3.py`**，`qwen3_moe.py`（正是 `example_lme.py` 写的 30B-A3B）、`qwen2.py` 和 `llama.py` 都没有剪枝钩子，强开 `boundary >= 0` 会让 Runner 展开输入却沿用旧采样下标。
 
 ### 混批时的 `delta` 串用
 
@@ -263,33 +307,12 @@ request.prompt_token_ids_q_mask[:N] = [-1] * N
 
 普通前缀命中后，`allocate_slots` 会调用 `block_pool.touch()` 把 `ref_cnt == 0` 的块从空闲队列摘出；而 `normal` 池的虚拟命中源块在这份代码里没有对应的引用保护。显存紧张时，同一步内给当前或同批其他请求分配目标块，可能把仍在空闲队列中的源块弹出来当作另一对拷贝的目标块——分配只动 CPU 记录，真正可能发生竞争是在融合核并行执行时（如 `17 → 42` 与 `9 → 17` 同批启动）。`frozen` 块因 `is_frozen=True` 不回空闲队列，不受该路径影响。
 
-公开仓另外几处硬约束：
+这份代码另外几处硬约束：
 
 - **调度与后端**：`EngineCore.step_with_batch_queue()` 未调用 `sparsex_call_rope_realign` RPC；两条 Sparse-Q 路径仅支持 FlashAttention 与 `FP32/FP16/BF16` KV，不支持 FlashInfer、DBO 和 FP8 KV；Chunked Prefill 下如果请求实际发生分块，导致首步已分配块数与完整命中 mask 长度不一致，会在 `output.py:59` 触发断言失败。
 - **入口与缓存池**：`prompt_logprobs` 非空或 `enable_caching=False` 时 `get_computed_blocks` 返回 2 元组而调度器固定解包 3 元组；首个 SparseX 请求未传 `chat_template_kwargs` 会因 `None.get()` 抛 `AttributeError`，且 `_IM_END` 仅在 `enable_thinking=False` 时初始化；Frozen Pool 未实现论文 §4.1 所述的 90% 水位自动淘汰，目前仅支持以 `"DELETE ALL FROZEN BLOCKS"` 全量解冻；`example_lme.py` 缺少 `utils.prompts` 和 `NOTE` 定义，需补齐后才能运行。
 
-## 六、论文数据、算术边界与架构取舍
-
-看 [论文 Table 1](https://arxiv.org/pdf/2606.01751v2#page=19) 在 8×RTX 4090、vLLM v1 0.11.0、GPT-5.1 评分下的多轮长对话结果：
-
-![多轮长对话（Table 1）质量与对数 TTFT 的 Pareto 权衡](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261123-4.png)
-
-其中 Qwen3-32B 在 LOCOMO 上的完整对照如下：
-
-| 方法 | 首 token 延迟（TTFT） | 得分 |
-| --- | ---: | ---: |
-| 全量重算 | 9.23 s | 0.68 |
-| 直接复用（naive reuse） | 0.48 s | 0.54 |
-| EPIC | 0.59 s | 0.55 |
-| CacheBlend | 1.32 s | 0.60 |
-| SparseX（未开 hybrid） | 0.66 s | 0.64 |
-| SparseX（开启 hybrid） | 0.87 s | 0.67 |
-
-开启 hybrid 的 SparseX 将 TTFT 降至全量重算的 **9.43%**（约 **10.6 倍**加速），得分从 0.68 到 0.67；相对直接复用多花 0.39 秒，把得分从 0.54 拉回 0.67。在 Qwen3-30B-A3B-Instruct-2507 上，LongMemEval 的上下文更长，开启 hybrid 相比未开多花了 0.98 秒（1.15 s → 2.13 s），得分从 0.56 到 0.60（全量重算 15.58 s、0.56）。[多智能体实验（Table 3）](https://arxiv.org/pdf/2606.01751v2#page=21)只报告质量、未报告 TTFT，且部分任务有回落（如 Qwen2.5-72B 在 MAD 的 GPQA 上，Vanilla 为 47.32，开启 hybrid 为 44.42）。
-
-把全量重算的 9.23 秒平均分给 64 层，每层约 144 毫秒。按前文第 8 层切换（12.5%，落在论文 §3.4 给大模型 10%–15% 的经验范围）粗算，仅前八层就要约 **1.15 秒**，已超过整条请求的 0.87 秒；表里开启 hybrid 比未开也只多了 0.21 秒。这种均摊包含了非层开销且假设各层耗时相同，不能当作严格下限，但它说明一点：Table 1 并未给出对应的精确边界层号、选块比例、TP 度数和代码提交，本文用公开代码走查的 `boundary=8` 只能验证当前实现路径，无法反推 0.87 秒的运行配置。
-
-另外，论文实验分两轮，第一轮建缓存的开销没有计入 Table 1 的 TTFT。落到实际服务里，收益取决于历史 KV 是否已在之前的在线对话中自然产生，或者能否被后续多次查询反复摊销；如果每次都是冷启动从数据库捞出历史、发一轮 `max_tokens=1` 预热、问完一句就结束，两轮合计的时间未必合算。
+## 八、从私有块拷贝到共享基块与 Copy-on-Write
 
 从架构角度看，SparseX 当前的 vLLM 集成用**拷贝到私有块再旋转**换取了不改 FlashAttention 内核、沿用 PagedAttention 块管理和快速与 Prefix Cache 共存。代价在于：当多个并发请求把同一段历史拼在不同偏移上时，每个请求都要派生各自的物理副本，KV 显存占用与搬运读写量都会随并发度和复用长度线性增长（具体拐点取决于硬件显存容量、带宽与工作负载，论文未给出并发和长度扫描数据）。
 
