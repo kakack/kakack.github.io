@@ -1,81 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1320" role="img" aria-labelledby="title desc">
-  <title id="title">PPO 四模型与 DPO 两模型</title>
-  <desc id="desc">PPO 里一批 rollout 由 RM、Reference、Critic 分头消费；DPO 同一布局下打分和估值两格是空的。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 895" role="img" aria-labelledby="title desc">
+  <title id="title">一批回答，谁打分，谁更新</title>
+  <desc id="desc">PPO 中冻结的奖励模型与参考策略各提供一个信号，策略和价值模型分别更新。离线 DPO 对同一对回答计算两个分布下的似然比。</desc>
   <defs>
-    <style>
-      .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
-      .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
-      .orange{fill:#D97757;stroke:#141413;stroke-width:4.5}
-      .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4.5}
-      .green{fill:#788C5D;stroke:#141413;stroke-width:4.5}
-      .dash{fill:#FAF9F5;stroke:#141413;stroke-width:4;stroke-dasharray:8 7}
-      .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round}
-      .grad{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:10 9;stroke-linecap:round}
-      .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:34px;fill:#141413}
-      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#FAF9F5;text-anchor:middle}
-      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:middle}
-      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413;text-anchor:middle}
-      .sd{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#FAF9F5;text-anchor:middle}
-      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413}
-      .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:20px;fill:#141413}
-    </style>
-    <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
-      <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.4" stroke-linecap="round"/>
-    </marker>
+    <style>text{font-family:Poppins,"Hiragino Sans GB","PingFang SC",sans-serif;fill:#141413} .link{fill:none;stroke:#141413;stroke-width:3.5;stroke-linejoin:round;stroke-linecap:round}</style>
+    <marker id="arrow" markerWidth="18" markerHeight="18" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L14 8L2 14" class="link"/></marker>
   </defs>
-  <rect class="bg" width="1800" height="1320"/>
-  <text class="title" x="52" y="56">PPO 四模型与 DPO 两模型</text>
-  <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
-
-  <text class="head" x="52" y="130">PPO：一批 rollout，三个消费者，两处更新</text>
-  <rect class="orange" x="52" y="320" width="250" height="110" rx="18"/>
-  <text class="on" x="177" y="364">Actor</text><text class="sd" x="177" y="394">采样，可训练</text>
-  <rect class="blue" x="390" y="320" width="240" height="110" rx="18"/>
-  <text class="on" x="510" y="364">一批 rollout</text><text class="sd" x="510" y="394">记下旧策略 π_old 的 logp</text>
-  <path class="flow" d="M302 375H390" marker-end="url(#arrow)"/>
-
-  <rect class="blue" x="740" y="180" width="300" height="96" rx="16"/>
-  <text class="on" x="890" y="222">Reward model</text><text class="sd" x="890" y="250">打分，冻结</text>
-  <rect class="blue" x="740" y="327" width="300" height="96" rx="16"/>
-  <text class="on" x="890" y="369">Reference (π_ref)</text><text class="sd" x="890" y="397">漂移参照 KL，全程冻结</text>
-  <rect class="blue" x="740" y="474" width="300" height="96" rx="16"/>
-  <text class="on" x="890" y="516">Critic</text><text class="sd" x="890" y="544">估值，可训练</text>
-  <text class="small" x="890" y="596">Critic 由价值损失单独更新</text>
-
-  <path class="flow" d="M630 352C690 352 680 228 740 228" marker-end="url(#arrow)"/>
-  <path class="flow" d="M630 375H740" marker-end="url(#arrow)"/>
-  <path class="flow" d="M630 398C690 398 680 522 740 522" marker-end="url(#arrow)"/>
-
-  <rect class="ivory" x="1180" y="327" width="340" height="96" rx="16"/>
-  <text class="label" x="1350" y="369">优势与回报</text>
-  <text class="small" x="1350" y="397">优势作权重，比值分母用 π_old</text>
-  <path class="flow" d="M1040 228C1110 228 1110 355 1180 355" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1040 375H1180" marker-end="url(#arrow)"/>
-  <path class="flow" d="M1040 522C1110 522 1110 395 1180 395" marker-end="url(#arrow)"/>
-  <path class="grad" d="M1350 423C1350 704 177 704 177 430" marker-end="url(#arrow)"/>
-
-  <text class="head" x="52" y="740">DPO：同一布局，打分和估值两格是空的</text>
-  <rect class="orange" x="52" y="920" width="250" height="110" rx="18"/>
-  <text class="on" x="177" y="964">Policy</text><text class="sd" x="177" y="994">可训练</text>
-  <rect class="blue" x="390" y="920" width="240" height="110" rx="18"/>
-  <text class="on" x="510" y="964">chosen / rejected</text><text class="sd" x="510" y="994">离线，带 policy 版本</text>
-  <path class="flow" d="M302 975H390" marker-end="url(#arrow)"/>
-
-  <rect class="dash" x="740" y="780" width="300" height="96" rx="16"/>
-  <text class="label" x="890" y="822">这一格是空的</text>
-  <text class="small" x="890" y="850">显式 RM 不再训练</text>
-  <rect class="blue" x="740" y="927" width="300" height="96" rx="16"/>
-  <text class="on" x="890" y="969">Reference</text><text class="sd" x="890" y="997">冻结，对数概率可预计算</text>
-  <rect class="dash" x="740" y="1074" width="300" height="96" rx="16"/>
-  <text class="label" x="890" y="1116">这一格也是空的</text>
-  <text class="small" x="890" y="1144">Critic 不在</text>
-  <path class="flow" d="M630 975H740" marker-end="url(#arrow)"/>
-
-  <rect class="ivory" x="1180" y="927" width="340" height="96" rx="16"/>
-  <text class="label" x="1350" y="969">分类损失</text>
-  <text class="small" x="1350" y="997">比较两条对数比，β 乘在差上</text>
-  <path class="flow" d="M1040 975H1180" marker-end="url(#arrow)"/>
-  <path class="grad" d="M1350 1023C1350 1272 177 1272 177 1030" marker-end="url(#arrow)"/>
-
-  <text class="note" x="52" y="1286">实线是前向/数据流，虚线是反向传播梯度。PPO 里 π_old（本批采样快照）提供重要性比的分母，π_ref（冻结 SFT）提供 KL 参照；RM 与 Reference 均不接收策略梯度。</text>
+  <rect width="1440" height="895" fill="#FAF9F5"/>
+  <text x="44" y="57" font-size="36" font-weight="700" text-anchor="start">一批回答，谁打分，谁更新</text>
+  <path class="link" d="M44 81H1396"/>
+  <text x="42" y="146" font-size="30" font-weight="700" text-anchor="start">在线 PPO</text>
+  <rect x="46" y="265" width="264" height="125" rx="18" fill="#6A9BCC" stroke="#141413" stroke-width="3.5"/>
+  <text x="178.0" y="317.5" font-size="29" font-weight="700" text-anchor="middle">策略 · 可训练</text>
+  <text x="178.0" y="355.5" font-size="24" font-weight="500" text-anchor="middle">采样并保存旧 logp</text>
+  <rect x="405" y="120" width="345" height="95" rx="18" fill="#6A9BCC" stroke="#141413" stroke-width="3.5"/>
+  <text x="577.5" y="157.5" font-size="29" font-weight="700" text-anchor="middle">奖励模型 · 冻结</text>
+  <text x="577.5" y="195.5" font-size="24" font-weight="500" text-anchor="middle">回答末尾打分</text>
+  <rect x="405" y="246" width="345" height="95" rx="18" fill="#6A9BCC" stroke="#141413" stroke-width="3.5"/>
+  <text x="577.5" y="283.5" font-size="29" font-weight="700" text-anchor="middle">参考策略 · 冻结</text>
+  <text x="577.5" y="321.5" font-size="24" font-weight="500" text-anchor="middle">提供 KL 的参照</text>
+  <rect x="405" y="372" width="345" height="95" rx="18" fill="#6A9BCC" stroke="#141413" stroke-width="3.5"/>
+  <text x="577.5" y="409.5" font-size="29" font-weight="700" text-anchor="middle">价值模型 · 可训练</text>
+  <text x="577.5" y="447.5" font-size="24" font-weight="500" text-anchor="middle">估计每个前缀的价值</text>
+  <path class="link" d="M310 328H354V168H405" marker-end="url(#arrow)"/>
+  <path class="link" d="M354 293H405" marker-end="url(#arrow)"/>
+  <path class="link" d="M354 328V419H405" marker-end="url(#arrow)"/>
+  <rect x="848" y="229" width="230" height="130" rx="18" fill="#FAF9F5" stroke="#141413" stroke-width="3.5"/>
+  <text x="963.0" y="284.0" font-size="29" font-weight="700" text-anchor="middle">回报与优势</text>
+  <text x="963.0" y="322.0" font-size="24" font-weight="500" text-anchor="middle">采样时计算</text>
+  <path class="link" d="M750 168H805V258H848" marker-end="url(#arrow)"/>
+  <path class="link" d="M750 293H848" marker-end="url(#arrow)"/>
+  <path class="link" d="M750 419H805V330H848" marker-end="url(#arrow)"/>
+  <rect x="1160" y="122" width="236" height="120" rx="18" fill="#FAF9F5" stroke="#141413" stroke-width="3.5"/>
+  <text x="1278.0" y="172.0" font-size="29" font-weight="700" text-anchor="middle">策略损失</text>
+  <text x="1278.0" y="210.0" font-size="24" font-weight="500" text-anchor="middle">新旧比值与优势</text>
+  <rect x="1160" y="363" width="236" height="120" rx="18" fill="#FAF9F5" stroke="#141413" stroke-width="3.5"/>
+  <text x="1278.0" y="413.0" font-size="29" font-weight="700" text-anchor="middle">价值损失</text>
+  <text x="1278.0" y="451.0" font-size="24" font-weight="500" text-anchor="middle">拟合回报</text>
+  <path class="link" d="M1078 266H1118V182H1160" marker-end="url(#arrow)"/>
+  <path class="link" d="M1078 320H1118V423H1160" marker-end="url(#arrow)"/>
+  <path class="link" d="M1278 122V100H328V238H178V265" marker-end="url(#arrow)" stroke-dasharray="8 9"/>
+  <path class="link" d="M1278 483V512H577V467" marker-end="url(#arrow)" stroke-dasharray="8 9"/>
+  <path class="link" d="M44 553H1396"/>
+  <text x="42" y="609" font-size="30" font-weight="700" text-anchor="start">离线 DPO</text>
+  <rect x="46" y="671" width="300" height="120" rx="18" fill="#6A9BCC" stroke="#141413" stroke-width="3.5"/>
+  <text x="196.0" y="721.0" font-size="29" font-weight="700" text-anchor="middle">固定偏好对</text>
+  <text x="196.0" y="759.0" font-size="24" font-weight="500" text-anchor="middle">共享前缀和两条回答</text>
+  <rect x="503" y="586" width="383" height="97" rx="18" fill="#6A9BCC" stroke="#141413" stroke-width="3.5"/>
+  <text x="694.5" y="624.5" font-size="29" font-weight="700" text-anchor="middle">参考策略 · 冻结</text>
+  <text x="694.5" y="662.5" font-size="24" font-weight="500" text-anchor="middle">两条回答的 logp 可缓存</text>
+  <rect x="503" y="729" width="383" height="97" rx="18" fill="#6A9BCC" stroke="#141413" stroke-width="3.5"/>
+  <text x="694.5" y="767.5" font-size="29" font-weight="700" text-anchor="middle">策略 · 可训练</text>
+  <text x="694.5" y="805.5" font-size="24" font-weight="500" text-anchor="middle">重算两条回答的 logp</text>
+  <path class="link" d="M346 730H417V635H503" marker-end="url(#arrow)"/>
+  <path class="link" d="M417 730V777H503" marker-end="url(#arrow)"/>
+  <rect x="1063" y="640" width="332" height="120" rx="18" fill="#FAF9F5" stroke="#141413" stroke-width="3.5"/>
+  <text x="1229.0" y="690.0" font-size="29" font-weight="700" text-anchor="middle">偏好损失</text>
+  <text x="1229.0" y="728.0" font-size="24" font-weight="500" text-anchor="middle">比较两条回答的对数比</text>
+  <path class="link" d="M886 635H969V670H1063" marker-end="url(#arrow)"/>
+  <path class="link" d="M886 777H969V734H1063" marker-end="url(#arrow)"/>
+  <path class="link" d="M1229 760V860H695V826" marker-end="url(#arrow)" stroke-dasharray="8 9"/>
+  <text x="48" y="861" font-size="22" font-weight="500" text-anchor="start">实线给出数据依赖，虚线标出更新对象。</text>
 </svg>

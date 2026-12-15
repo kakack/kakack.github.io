@@ -75,6 +75,11 @@ def run_equivalence_test() -> None:
     _, n1b, g1b = _softmax_ce_grad_sum(W, X1[2:], y1[2:])
     assert (n0a, n0b, n1a, n1b) == (7, 5, 2, 1)
 
+    # K=2 empty micro-batch edge case: rank1 micro-batch 0 is all -100 (n=0), micro-batch 1 has all 3 valid targets
+    _, n1_empty, g1_empty = _softmax_ce_grad_sum(W, X1[3:], y1[3:])
+    _, n1_valid, g1_valid = _softmax_ce_grad_sum(W, X1[:3], y1[:3])
+    assert (n1_empty, n1_valid) == (0, 3)
+
     R = 2
     N = n0 + n1
     g_ref = [[g_all[d][v] / N_all for v in range(V)] for d in range(D)]
@@ -85,22 +90,30 @@ def run_equivalence_test() -> None:
         [((R * g0a[d][v] / N + R * g0b[d][v] / N) + (R * g1a[d][v] / N + R * g1b[d][v] / N)) / R for v in range(V)]
         for d in range(D)
     ]
+    # K=2 with an all-(-100) empty micro-batch on rank1: sum(0)/N stays finite (no local 0/0 NaN)
+    g_ddp_k2_empty = [
+        [((R * g0a[d][v] / N + R * g0b[d][v] / N) + (R * g1_empty[d][v] / N + R * g1_valid[d][v] / N)) / R for v in range(V)]
+        for d in range(D)
+    ]
     # Broken: each rank averages locally first, then DDP averages those means:
     g_ddp_bad = [[((g0[d][v] / n0) + (g1[d][v] / n1)) / R for v in range(V)] for d in range(D)]
 
     tol = 1e-12
     err_k1 = max(abs(g_ddp_k1[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
     err_k2 = max(abs(g_ddp_k2[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
+    err_k2_empty = max(abs(g_ddp_k2_empty[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
     err_bad = max(abs(g_ddp_bad[d][v] - g_ref[d][v]) for d in range(D) for v in range(V))
 
     assert err_k1 <= tol, f"Expected K=1 <= {tol}, got {err_k1}"
     assert err_k2 <= tol, f"Expected K=2 <= {tol}, got {err_k2}"
+    assert err_k2_empty <= tol, f"Expected K=2 empty micro-batch <= {tol}, got {err_k2_empty}"
     assert err_bad > 1e-2, f"Expected per-rank mean to diverge, got {err_bad}"
 
     print("[TEST TIER] 归一化等价性测试（Python 标准库模拟 DDP 1/R 平均，非多进程实测）")
     print(f"Python: {sys.version.split()[0]} | seed=20261208 | valid targets: rank0={n0}, rank1={n1}, global N={N}")
     print(f"K=1 R * local_sum / N        max_abs_grad_err = {err_k1:.3e} (tol={tol:.1e}) -> PASS")
     print(f"K=2 no_sync() R * sum / N    max_abs_grad_err = {err_k2:.3e} (tol={tol:.1e}) -> PASS")
+    print(f"K=2 all-(-100) empty mb      max_abs_grad_err = {err_k2_empty:.3e} (tol={tol:.1e}) -> PASS")
     print(f"per-rank mean (broken)       max_abs_grad_err = {err_bad:.6f} (> 1e-2, diverges as expected) -> PASS")
 
 
@@ -143,6 +156,17 @@ def _ddp_worker(rank: int, world_size: int, port: int, W_init, shards, expected_
             # K=2 micro-batches per rank: rank0=(7, 5), rank1=(2, 1) valid targets; step 0 uses no_sync()
             split = 7 if rank == 0 else 2
             micro_batches = [(X_t[:split], y_t[:split]), (X_t[split:], y_t[split:])]
+            for k, (xm, ym) in enumerate(micro_batches):
+                ctx = ddp_model.no_sync() if k == 0 else nullcontext()
+                with ctx:
+                    loss_sum = F.cross_entropy(ddp_model(xm), ym, ignore_index=-100, reduction="sum")
+                    ((world_size * loss_sum) / n_global).backward()
+        elif mode == "global_token_mean_k2_empty_mb":
+            # K=2 where rank1 micro-batch 0 has 0 valid targets (all -100): reduction="sum" produces 0.0 (no NaN)
+            if rank == 0:
+                micro_batches = [(X_t[:7], y_t[:7]), (X_t[7:], y_t[7:])]
+            else:
+                micro_batches = [(X_t[3:], y_t[3:]), (X_t[:3], y_t[:3])]
             for k, (xm, ym) in enumerate(micro_batches):
                 ctx = ddp_model.no_sync() if k == 0 else nullcontext()
                 with ctx:
@@ -198,20 +222,24 @@ def run_real_ddp_test() -> None:
 
     g_k1 = _run_mode("global_token_mean_k1")
     g_k2 = _run_mode("global_token_mean_k2_nosync")
+    g_k2_empty = _run_mode("global_token_mean_k2_empty_mb")
     g_bad = _run_mode("per_rank_mean")
 
     tol = 1e-12
     err_k1 = (g_k1 - g_ref).abs().max().item()
     err_k2 = (g_k2 - g_ref).abs().max().item()
+    err_k2_empty = (g_k2_empty - g_ref).abs().max().item()
     err_bad = (g_bad - g_ref).abs().max().item()
     assert err_k1 <= tol, f"Expected K=1 <= {tol}, got {err_k1}"
     assert err_k2 <= tol, f"Expected K=2 <= {tol}, got {err_k2}"
+    assert err_k2_empty <= tol, f"Expected K=2 empty mb <= {tol}, got {err_k2_empty}"
     assert err_bad > 1e-2, f"Expected per-rank mean to diverge, got {err_bad}"
 
     print(f"[TEST TIER] 真实 2 进程 CPU Gloo DDP 实测 (torch=={torch.__version__})")
     print(f"Python: {sys.version.split()[0]} | seed=20261208 | asserted valid targets: rank0={expected_local[0]}, rank1={expected_local[1]}, global N=15")
     print(f"K=1 R * local_sum / N        max_abs_grad_err = {err_k1:.3e} (tol={tol:.1e}) -> PASS")
     print(f"K=2 no_sync() R * sum / N    max_abs_grad_err = {err_k2:.3e} (tol={tol:.1e}) -> PASS")
+    print(f"K=2 all-(-100) empty mb      max_abs_grad_err = {err_k2_empty:.3e} (tol={tol:.1e}) -> PASS")
     print(f"per-rank mean (broken)       max_abs_grad_err = {err_bad:.6f} (> 1e-2, diverges as expected) -> PASS")
 
 

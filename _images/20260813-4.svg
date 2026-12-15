@@ -58,6 +58,6 @@
 
   <rect class="noteBox" x="405" y="455" width="990" height="112" rx="24"/>
   <text class="note" x="900" y="500">先发现重复关系并写入 cluster_id，再依据策略选择代表</text>
-  <text class="small" x="900" y="536">阈值或保留策略变化时，只需重算选择与采样，无需重跑原始抓取</text>
+  <text class="small" x="900" y="536">簇不变，改选代表即可重算采样权重。判重阈值变了，要重新检查连边与分簇</text>
   <path class="flow" d="M1172 329C1174 388 1110 428 1032 451" marker-end="url(#arrow)"/>
 </svg>

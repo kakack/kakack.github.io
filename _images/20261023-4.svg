@@ -52,7 +52,7 @@
   <text class="lsmall" x="84" y="190">做对那条回答的优势</text>
   <text class="lsmall" x="560" y="250">16 条里只对 1 条：</text>
   <text class="lsmall" x="560" y="276">这一条被放大到 3.87</text>
-  <text class="lsmall" x="84" y="548">横轴是一组 16 条里做对的条数。全对或全错时分子为零，这组不产生梯度。</text>
+  <text class="lsmall" x="84" y="548">横轴是一组 16 条里做对的条数。全对或全错时奖励优势为零（带 KL 时总梯度未必为零）。</text>
   <rect class="panel" x="928" y="108" width="820" height="470" rx="26"/>
   <text class="head" x="960" y="154">除以回答长度：长度偏差</text>
   <path class="thin" d="M1026 470H1700"/>
@@ -70,8 +70,8 @@
   <text class="small" x="322.0" y="683">每条先除以自己的长度</text>
   <text class="small" x="322.0" y="707">优势除以组内标准差</text>
   <rect class="ivory" x="630" y="620" width="540" height="110" rx="18"/>
-  <text class="label" x="900.0" y="655">DAPO</text>
-  <text class="small" x="900.0" y="683">除以这一组的 token 总数</text>
+  <text class="label" x="900.0" y="655">DAPO（论文组内归约）</text>
+  <text class="small" x="900.0" y="683">除以同组有效 token 总数</text>
   <text class="small" x="900.0" y="707">优势仍除以标准差</text>
   <rect class="ivory" x="1208" y="620" width="540" height="110" rx="18"/>
   <text class="label" x="1478.0" y="655">Dr. GRPO</text>

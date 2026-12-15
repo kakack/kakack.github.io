@@ -36,7 +36,7 @@
   <text class="small" x="251" y="248">确定性偏好下，标准 DPO 会把</text>
   <text class="small" x="251" y="278">chosen / rejected 对数比推向无穷</text>
   <text class="small" x="251" y="308">改用平方损失把对数比拉在有限目标</text>
-  <text class="small" x="251" y="338">（TRL 实现另除以长度使 β 可比）</text>
+  <text class="small" x="251" y="338">（TRL 按长度平均并以 β 代 τ，量纲改变）</text>
 
   <rect class="ivory" x="482" y="148" width="398" height="214" rx="20"/>
   <rect class="blue" x="514" y="172" width="334" height="44" rx="10"/>
@@ -56,10 +56,10 @@
 
   <rect class="ivory" x="1342" y="148" width="406" height="214" rx="20"/>
   <rect class="blue" x="1374" y="172" width="342" height="44" rx="10"/>
-  <text class="on" x="1545" y="201">SimPO / Tulu 3：加长度归一化</text>
+  <text class="on" x="1545" y="201">SimPO / Tülu 3：加长度归一化</text>
   <text class="small" x="1545" y="248">SimPO 去 Reference，用序列平均</text>
   <text class="small" x="1545" y="278">对数概率充当隐式奖励</text>
-  <text class="small" x="1545" y="308">Tulu 3 公开采用长度归一化 DPO</text>
+  <text class="small" x="1545" y="308">Tülu 3 公开采用长度归一化 DPO</text>
   <text class="small" x="1545" y="338">在损失侧抑制长回答系统性占优</text>
 
   <!-- Bottom Section: Llama 3 DPO Recipe Anatomy -->
@@ -83,7 +83,7 @@
   <rect class="dash" x="822" y="556" width="168" height="58" rx="12"/>
   <text class="small" x="906" y="590">终止符屏蔽</text>
 
-  <text class="small" x="600" y="650">修改 1：两边同时 Mask 格式 token，防止梯度要求同时提高又压低同一套角色头与终止符</text>
+  <text class="small" x="600" y="650">修改 1：两侧都屏蔽格式 token，缓解 Llama 3 训练中观察到的尾部重复或过早终止</text>
 
   <!-- Loss combination -->
   <rect class="ivory" x="1076" y="458" width="388" height="78" rx="16"/>
@@ -92,7 +92,7 @@
 
   <rect class="ivory" x="1076" y="556" width="388" height="84" rx="16"/>
   <text class="label" x="1270" y="590">修改 2：chosen 上加 0.2 × NLL</text>
-  <text class="small" x="1270" y="618">防止对比学习把 chosen 本身的概率也拉低</text>
+  <text class="small" x="1270" y="618">减轻 chosen 自身概率下降的问题</text>
 
   <rect class="orange" x="1540" y="494" width="208" height="110" rx="18"/>
   <text class="on" x="1644" y="542">Policy</text>

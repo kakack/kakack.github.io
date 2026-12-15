@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 840" role="img" aria-labelledby="title desc">
-  <title id="title">Agent 信用分配三格与 Kimi K2 里两处不同的 Rubric</title>
-  <desc id="desc">上半部分展示终端规则奖励、过程检查与不可验证任务 Rubric 三种信用分配；下半部分区分 Kimi K2 在合成轨迹进 SFT 前的 Judge Rubric 过滤与在线 RL 阶段的 Self-Critique Rubric。</desc>
+  <title id="title">Agent 轨迹的三种评分方式与 Kimi K2 的两种 Rubric</title>
+  <desc id="desc">上半部分展示终端规则奖励、过程检查与不可验证任务 Rubric 三种评分方式；下半部分区分 Kimi K2 在合成轨迹进 SFT 前的 Judge Rubric 过滤与在线 RL 阶段的 Self-Critique Rubric。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -24,27 +24,27 @@
     </marker>
   </defs>
   <rect class="bg" width="1800" height="840"/>
-  <text class="title" x="52" y="56">Agent 信用分配的三格边界与 Kimi K2 里两处不同的 Rubric</text>
+  <text class="title" x="52" y="56">Agent 轨迹的三种评分方式与 Kimi K2 的两种 Rubric</text>
   <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
 
   <!-- Top Section: 3 Credit Assignment Buckets -->
-  <text class="head" x="52" y="122">1. 轨迹上的信用分配分成三格</text>
+  <text class="head" x="52" y="122">1. 轨迹的三种常见评分方式</text>
 
   <rect class="green" x="52" y="146" width="532" height="164" rx="20"/>
-  <text class="on" x="318" y="190">第一格：终端规则奖励</text>
-  <text class="sd" x="318" y="224">任务末尾 1 个比特（测试通过 / 指令约束满足）</text>
-  <text class="sd" x="318" y="254">注：SWE-RL 写明的仓库级规则奖励例子是</text>
-  <text class="sd" x="318" y="282">「与参考解的补丁相似度」，而非单测变绿</text>
+  <text class="on" x="318" y="190">终局规则奖励</text>
+  <text class="sd" x="318" y="224">例如任务末尾，测试通过给 1 分，失败给 0 分</text>
+  <text class="sd" x="318" y="254">也可以给连续分数。SWE-RL 用生成的补丁</text>
+  <text class="sd" x="318" y="282">与参考补丁的相似度来评分</text>
 
   <rect class="dash" x="634" y="146" width="532" height="164" rx="20"/>
-  <text class="label" x="900" y="190">第二格：中间过程检查（PRM）</text>
+  <text class="label" x="900" y="190">中间过程检查（PRM）</text>
   <text class="small" x="900" y="224">设想给每一次工具调用单独打分</text>
   <text class="small" x="900" y="254">DeepSeek-R1 未纳入大规模 RL：步骤边界难切、</text>
   <text class="small" x="900" y="282">标注难扩规模，模型打分易重陷 Reward Hacking</text>
 
   <rect class="blue" x="1216" y="146" width="532" height="164" rx="20"/>
-  <text class="on" x="1482" y="190">第三格：开放任务 Self-Critique Rubric</text>
-  <text class="sd" x="1482" y="224">写作、开放问答等没有可编程判分器</text>
+  <text class="on" x="1482" y="190">开放任务的 Self-Critique Rubric</text>
+  <text class="sd" x="1482" y="224">写作、开放问答等难以靠规则判分</text>
   <text class="sd" x="1482" y="254">按结构化 Rubric 对候选输出做成对比较</text>
   <text class="sd" x="1482" y="282">需配合可验证锚点防评判器自身漂移</text>
 

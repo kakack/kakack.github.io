@@ -82,8 +82,9 @@
   <rect class="ivory" x="1076" y="520" width="300" height="108" rx="22" stroke-dasharray="10 8"/>
   <rect class="orange" x="1434" y="520" width="314" height="108" rx="22"/>
 
-  <text class="label" x="177" y="564">dL / dlogits</text>
-  <text class="small" x="177" y="592">softmax(z) − y</text>
+  <text class="label" x="177" y="556">dL / dlogits</text>
+  <text class="small" x="177" y="584">有效位 (softmax(z) − y) / N</text>
+  <text class="small" x="177" y="608">忽略位为 0</text>
   <text class="label" x="510" y="564">穿过每一层</text>
   <text class="small" x="510" y="592">或重算 activation</text>
   <text class="on" x="868" y="564">参数梯度</text>

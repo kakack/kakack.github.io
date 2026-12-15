@@ -41,7 +41,7 @@
   <rect class="ivory" x="674" y="240" width="300" height="84" rx="14"/>
   <text class="label" x="824" y="274">动作 2（进 mask）</text><text class="small" x="824" y="302">去括号改搜「统计学习方法」</text>
   <rect class="blue" x="1014" y="240" width="280" height="84" rx="14"/>
-  <text class="on" x="1154" y="274">观察 2（只作条件）</text><text class="sd" x="1154" y="302">西区分馆 · TP181/L42 · 可借</text>
+  <text class="on" x="1154" y="274">观察 2（只作条件）</text><text class="sd" x="1154" y="302">第 2 版 · 西区 · TP181/L42 · 可借</text>
   <rect class="green" x="1334" y="240" width="382" height="84" rx="14"/>
   <text class="on" x="1525" y="274">终态验证通过（动作 3 答对）</text><text class="sd" x="1525" y="302">分馆、版次、索书号与可借状态全匹配</text>
   <path class="flow" d="M374 282H414" marker-end="url(#arrow)"/>
@@ -68,13 +68,13 @@
 
   <!-- Trajectory C: Environment timeout -->
   <rect class="dash" x="52" y="622" width="1696" height="196" rx="22"/>
-  <text class="head" x="84" y="658">轨迹 C · 环境故障对照：工具调用超时（不产生策略梯度 ｜ terminated_by = tool_timeout）</text>
+  <text class="head" x="84" y="658">轨迹 C · 已确认服务故障对照：工具调用超时（不产生策略梯度 ｜ terminated_by = infra_timeout）</text>
   <rect class="ivory" x="84" y="680" width="290" height="84" rx="14"/>
   <text class="label" x="229" y="714">动作 1（合法调用）</text><text class="small" x="229" y="742">搜「统计学习方法」</text>
   <rect class="blue" x="414" y="680" width="290" height="84" rx="14"/>
-  <text class="on" x="559" y="714">观察 1（环境异常）</text><text class="sd" x="559" y="742">TIMEOUT (5000 ms)</text>
+  <text class="on" x="559" y="714">观察 1（已确认故障）</text><text class="sd" x="559" y="742">TIMEOUT (5000 ms)</text>
   <rect class="ivory" x="744" y="680" width="972" height="84" rx="14"/>
-  <text class="label" x="1230" y="714">失败桶：环境不可用（从模型成功率分母剔除，保留在端到端成功率分母）</text><text class="small" x="1230" y="742">训练侧不得把环境崩溃的 0 记成策略负梯度；先修服务稳定性与超时配置</text>
+  <text class="label" x="1230" y="714">失败桶：环境不可用（条件模型成功率须配环境可用率与全请求成功率并报）</text><text class="small" x="1230" y="742">已确认服务崩溃不产生策略负梯度；策略自身反复重试耗尽预算的超时另记</text>
   <path class="flow" d="M374 722H414" marker-end="url(#arrow)"/>
   <path class="flow" d="M704 722H744" marker-end="url(#arrow)"/>
   <text class="lsmall" x="84" y="798">三桶分立：空结果（合法观察）≠ 参数无效（模型格式错）≠ 环境超时（系统故障）；合并成一个失败率会直接掩盖真因。</text>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 780" role="img" aria-labelledby="title desc">
   <title id="title">奖励模型过优化曲线与三道验证防线</title>
-  <desc id="desc">左图示意 Gao 等人的奖励模型过优化曲线：随策略相对 Reference 的 KL 增大，代理 RM 分数持续上涨而真实人类偏好先升后降；右图列出上线前核对 RM 的三件事。</desc>
+  <desc id="desc">左图示意 Gao 等人的奖励模型过优化曲线：随策略相对 Reference 的 KL 增大，代理 RM 分数持续上涨而参照模型分数先升后降；右图列出上线前核对 RM 的三件事。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -30,12 +30,12 @@
 
   <!-- Left Panel: Overoptimization Schematic Curve -->
   <rect class="ivory" x="52" y="116" width="1008" height="572" rx="24"/>
-  <text class="head" x="92" y="162">1. 代理奖励与真实偏好的分叉（示意图）</text>
+  <text class="head" x="92" y="162">1. 代理奖励与参照奖励的分叉（示意图）</text>
 
   <!-- Axes -->
   <path class="axis" d="M148 598V212" marker-end="url(#arrow)"/>
   <path class="axis" d="M148 598H988" marker-end="url(#arrow)"/>
-  <text class="small" x="568" y="644">策略偏离 Reference 的距离（KL 散度 / 优化步数）</text>
+  <text class="small" x="568" y="644">策略偏离 Reference 的距离（KL 散度）</text>
   <text class="small" x="236" y="216">奖励 / 偏好得分</text>
 
   <!-- Vertical Divergence Threshold -->
@@ -52,10 +52,10 @@
   <path class="gold" d="M176 552C300 448 446 376 556 368C680 362 810 434 944 522"/>
   <circle class="green" cx="556" cy="368" r="11"/>
   <rect class="green" x="436" y="302" width="240" height="42" rx="10"/>
-  <text class="sd" x="556" y="329">真实人类偏好拐点</text>
+  <text class="sd" x="556" y="329">参照模型分数拐点</text>
 
   <rect class="orange" x="688" y="454" width="292" height="52" rx="12"/>
-  <text class="sd" x="834" y="486">真实偏好回落（钻空子 / 冗长讨好）</text>
+  <text class="sd" x="834" y="486">参照模型分数回落</text>
 
   <!-- Right Panel: 3 RM Verification Checks -->
   <rect class="ivory" x="1108" y="116" width="640" height="572" rx="24"/>
@@ -67,13 +67,13 @@
   <text class="sd" x="1428" y="306">检验同分布未见过的 chosen / rejected 判别力</text>
 
   <rect class="green" x="1148" y="376" width="560" height="118" rx="18"/>
-  <text class="on" x="1428" y="420">标尺 2：公开分布外基准（RewardBench）</text>
-  <text class="sd" x="1428" y="454">覆盖对话、推理、安全等跨领域难例切片</text>
+  <text class="on" x="1428" y="420">标尺 2：分布外基准（RewardBench / RB2）</text>
+  <text class="sd" x="1428" y="454">覆盖事实与精确指令，平局子集单独计分</text>
 
   <rect class="ivory" x="1148" y="524" width="560" height="132" rx="18"/>
   <text class="label" x="1428" y="568">标尺 3：RM 分数与回答长度的相关性</text>
   <text class="small" x="1428" y="602">验证侧抓「越长分越高」偏差；损失侧由</text>
-  <text class="small" x="1428" y="630">长度归一化（如 Tulu 3）分头治理，各管一段</text>
+  <text class="small" x="1428" y="630">长度归一化（如 Tülu 3）分头治理，各管一段</text>
 
-  <text class="note" x="52" y="738">KL 惩罚在 PPO 与 DPO 里不是装饰项，而是把策略拉在左侧有效区内；离线 DPO 若用过旧 policy 的样本，分类损失下降也会出现同类偏移。</text>
+  <text class="note" x="52" y="738">实验用较强模型模拟偏好来源。实际训练中，可以把各阶段的策略输出留给独立裁判和人类标注者复核。</text>
 </svg>

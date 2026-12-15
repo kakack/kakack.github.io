@@ -63,9 +63,9 @@
   <path class="flow" d="M1512 460C1595 460 1654 445 1654 417" marker-end="url(#arrow)"/>
   <path class="flow" d="M1512 345H1570" marker-end="url(#arrow)"/>
   <text class="lsmall" x="1165" y="222">同配比，不同数据顺序</text>
-  <text class="lsmall" x="966" y="540">通过检查再取均值：压低「这一次顺序碰巧如何」的方差</text>
-  <text class="note" x="52" y="640">左边只需要一次运行；右边要付几次 mid-training 的算力，并且要求数据顺序可重放。</text>
-  <text class="note" x="52" y="674">权重能直接平均，前提是几次运行从同一个 checkpoint 出发、落在同一片低损失区域。两次独立初始化的模型不满足这个前提。</text>
-  <text class="note" x="52" y="708">插值检查：在两个终点之间取几个中间权重各测一次验证 loss。中间不鼓包，才平均。</text>
-  <text class="note" x="52" y="742">Llama 3 末段的 checkpoint 均值属于左边；OLMo 2 对不同数据顺序的平均属于右边。</text>
+  <text class="lsmall" x="966" y="540">合并后重新评测，检查不同种子带来的波动</text>
+  <text class="note" x="52" y="640">左边只需一次训练。右边要计入各条分支的训练成本，保留数据顺序便于复现。</text>
+  <text class="note" x="52" y="674">从同一组权重出发，更有可能落在同一片低损失区域。若两端之间的验证损失明显升高，等权平均就有风险。</text>
+  <text class="note" x="52" y="708">插值检查只是前置诊断：两终点间取中间点测验证 loss 不鼓包后再平均，最终仍须在冻结评测集上直接实测平均权重。</text>
+  <text class="note" x="52" y="742">Olmo 3 32B 的长文阶段合并同一条轨迹末尾的 3 个点，中训则合并两条 100B 分支的终点。</text>
 </svg>

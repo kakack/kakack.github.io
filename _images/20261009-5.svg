@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 900" role="img" aria-labelledby="title desc">
-  <title id="title">同一份偏好数据，RM 要全部，DPO 只要最新的</title>
+  <title id="title">Llama 3 如何把历轮偏好数据分给 RM 和 DPO</title>
   <desc id="desc">Llama 3 一轮后训练里，RM 用到当时全部的偏好数据并作拒绝采样的筛子，DPO 只用最近批次；新模型回到下一轮的采样。</desc>
   <defs>
     <style>
@@ -28,7 +28,7 @@
     </marker>
   </defs>
   <rect class="bg" width="1800" height="900"/>
-  <text class="title" x="52" y="56">同一份偏好数据，RM 要全部，DPO 只要最新的</text>
+  <text class="title" x="52" y="56">Llama 3 如何把历轮偏好数据分给 RM 和 DPO</text>
   <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
   <rect class="orange" x="52" y="300" width="250" height="120" rx="18"/>
   <text class="on" x="177.0" y="354">上一轮最好的几个模型</text>
@@ -46,7 +46,7 @@
   <rect class="blue" x="762" y="348" width="356" height="70" rx="14"/>
   <text class="on" x="940.0" y="389">上一批</text>
   <rect class="blue" x="762" y="432" width="356" height="70" rx="14"/>
-  <text class="on" x="940.0" y="473">最新一批</text>
+  <text class="on" x="940.0" y="473">最近几批</text>
   <text class="lsmall" x="762" y="560">每条回答带着 policy 版本</text>
   <path class="flow" d="M640 360H730" marker-end="url(#arrow)"/>
   <rect class="ivory" x="1260" y="150" width="250" height="110" rx="18"/>
@@ -71,6 +71,6 @@
   <path class="grad" d="M1720 410C1720 720 177 720 177 420" marker-end="url(#arrow)"/>
   <text class="lsmall" x="820" y="700">回到下一轮的采样</text>
   <text class="note" x="52" y="770">实线是一轮之内的流程，虚线表示模型回到下一轮采样。共六轮，每轮都是 SFT 再 DPO。</text>
-  <text class="note" x="52" y="804">RM 是打分器，见得越多越好；DPO 是离线分类，偏好对离当前策略越远越没用。同一份数据，两处对新鲜度的要求相反。</text>
-  <text class="note" x="52" y="838">环节来自 Llama 3 技术报告第 4 节。DPO 只留前两档强度的样本；两条回答来自两个不同的模型。</text>
+  <text class="note" x="52" y="804">旧批次扩大奖励模型见过的回答范围，最近的候选更接近当轮策略。两边都要按标注强度筛选。</text>
+  <text class="note" x="52" y="838">环节来自 Llama 3 技术报告 §4.1–§4.2。RM 与 DPO 均只留前两档强度的样本；每题两条回答来自两个不同模型。</text>
 </svg>

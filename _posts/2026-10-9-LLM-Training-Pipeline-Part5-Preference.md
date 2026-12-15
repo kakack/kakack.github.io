@@ -11,383 +11,443 @@ pinned: false
 
 ---
 
-第四篇的结尾是：偏好优化需要的是同一套模板下的 chosen 与 rejected，或者好/坏标签，以及产生它们时的 policy 版本。那不是 SFT 的损失。这一篇从这份输入写起：先问偏好在假设什么，再问奖励和 KL 分别由哪个模型提供，最后问怎样知道这个奖励没有在奖励长度。
+[Tülu 3 表 18](https://arxiv.org/pdf/2411.15124#page=28) 里有两行很容易看漏。相同的早期 SFT 模型，同一份 UltraFeedback，长度归一化 DPO 用 `5e-7` 的学习率、$$\beta=5$$、batch 32。训一个 epoch，均分从 **55.7 涨到 57.3**。训三个 epoch，反而掉到 **53.4**。
 
-可验证的对错、环境里的轨迹，分别留在后面两篇。
+再往上看，标准 DPO 是 55.2，两组 SimPO 是 51.8 和 52.9，两组 PPO 是 54.5 和 55.5。只摘每种方法最好的一行，很容易把差距都记到损失函数头上。可标准 DPO 那一行用了三个 epoch，$$\beta$$ 还只有 0.1。长度归一化 DPO 只改轮数就相差 3.9 分，表里它和 PPO 的最好成绩却只差 1.8 分。
 
-> **范围**：文本模型的偏好优化。对照 [InstructGPT](https://arxiv.org/abs/2203.02155) 的 PPO、[Llama 3](https://arxiv.org/abs/2407.21783) 的 DPO，以及 [Tulu 3](https://arxiv.org/abs/2411.15124) 的长度归一化。报告没写的系数不补；文中标明「算术」的数字是从公式直接算出来的，不是某次运行的结果。
+偏好数据很特别。一条回答没变，换个对手，标签可能就反过来了。把这条比较送进训练，有人先用它训出一个打分器，有人直接用它更新策略。两条路线各自看到了什么，模型还有哪些办法在分数上占便宜？
+
+<!-- more -->
 
 ---
 
-## 一、成对偏好假设了一个标量奖励
+## 一、从标量打分器到生成式裁判与 Rubric
 
-### 1.1 Bradley-Terry 和 RM 的损失
+### 1.1 Bradley-Terry、平移不变性与样本记录
 
-把「$$y_w$$ 比 $$y_l$$ 更好」写成 Bradley-Terry：
+把「给定 prompt $$x$$，回答 $$y_w$$ 比 $$y_l$$ 更好」写成 Bradley-Terry 模型：
 
 $$
 P(y_w \succ y_l \mid x) = \sigma\big(r(x,y_w) - r(x,y_l)\big)
 $$
 
-这里的 $$r$$ 是一个标量。训练 reward model 就是对这个概率做最大似然：
+这里的 $$r$$ 是一个标量。训练 reward model（RM）就是对这个胜率做最大似然：
 
 $$
 \mathcal{L}_{\mathrm{RM}}(\phi) = -\mathbb{E}_{(x,y_w,y_l)}\Big[\log\sigma\big(r_\phi(x,y_w) - r_\phi(x,y_l)\big)\Big]
 $$
 
-损失里只有差。给同一个 prompt 下的所有回答加上任意一个只依赖 $$x$$ 的常数，胜率不变，损失也不变。RM 的绝对分数因此没有定义，只有同一个 prompt 内的相对分数有意义。这件事后面会出现三次：PPO 要靠 Critic 把这个漂着的基线吃掉，InstructGPT 给 RM 加了一个偏置，让标注者示范的平均分在 RL 开始之前是 0；DPO 的推导里，配分函数能消掉，靠的也是它。
+损失里只有差。给同一个 prompt 下的所有回答加上只依赖 $$x$$ 的常数，胜率不变。单靠成对标签，确定不了每个问题的分数原点。[InstructGPT](https://arxiv.org/abs/2203.02155) 在 RL 前给奖励加偏置，让示范回答的平均分归零。全局平移能选一个方便的数值范围，却消不掉每道题各自的偏置。
 
-第四篇留下的接口在这里变成一条偏好记录。取值是示意，字段是后面排障要用的：
+[监督微调](/LLM-Training-Pipeline-Part4-SFT/)留下一份回答就能训练。要学偏好，先让几个模型接着同一段输入各写一份回答。下面是一条示例记录，保留候选来源和参考模型分数。
 
 ```json
 {
   "prompt_id": "chat-031877", "template_version": "v3.2",
-  "chosen":   {"text_uri": "pref/031877-a.txt", "policy_version": "round4-sft", "n_tokens": 412},
-  "rejected": {"text_uri": "pref/031877-b.txt", "policy_version": "round3-dpo", "n_tokens": 187},
+  "chosen":   {"text_uri": "pref/031877-a.txt", "policy_version": "round4-sft", "n_tokens": 118},
+  "rejected": {"text_uri": "pref/031877-b.txt", "policy_version": "round3-dpo", "n_tokens": 264},
   "strength": "better", "edited": false, "annotation_batch": "2026w31",
-  "ref_logps": {"reference_version": "round4-sft", "chosen": -402.6, "rejected": -231.9}
+  "ref_logps": {"reference_version": "round4-sft", "chosen": -142.6, "rejected": -318.9}
 }
 ```
 
-`policy_version` 记在每条回答上，因为一对回答可以来自两个不同的模型。`n_tokens` 两边都记，第一节和第四节的长度检查都从它来。`ref_logps` 是 reference 在两条回答上的对数概率，可以预计算，但它绑定 `reference_version`：换了 reference，这一列作废。
+`policy_version` 记在每条回答上，因为一对回答经常来自两个不同的模型；`n_tokens` 记掩码后实际参与计分的 token 数，供后文检查长度偏差和做归约换算；`ref_logps` 强绑定 `reference_version`，换了参考模型就必须失效。
 
-用第四篇的同一道**单位换算**题，把「从人工标注走到一对偏好样本」的过程落地看清（教学示例）：
+换成一封邮件，看看人究竟在比较什么。下面给出三个候选的内容摘要，字数限制按原文判断，token 数只用来算训练权重。
 
-> **Prompt**：只给最终答案与单位，不要多余解释：2.5 bar 等于多少 kPa？
-> - **回答 A（短且正确，遵守约束）**：`250 kPa`
-> - **回答 B（长且正确，违背「只给答案」）**：`根据国际单位制，1 bar 等于 100 kPa，因此 2.5 × 100 = 250，最终答案是 250 kPa。`
-> - **回答 C（流畅但算错）**：`2.5 bar 等于 25 kPa。`
+> **Prompt**：帮我给团队写一份数据库迁移回滚预案的简短通知邮件，控制在 150 字以内，直接给行动项，不要客套铺垫。
+> - **回答 A（118 tokens，克制且可落地）**：开篇无寒暄，列出三条带负责角色与时间阈值的回滚动作，并写明回滚后的读写校验步骤。
+> - **回答 B（264 tokens，冗长但完整）**：开头写了两段背景说明和感谢语，正文虽也包含完整回滚与校验步骤，但明显超出字数与「无铺垫」约束。
+> - **回答 C（92 tokens，够短但缺关键步骤）**：满足字数和格式要求，却漏掉了回滚后的主从一致性校验与业务告警确认。
 
-写给标注者的 rubric 要把优先级排死：第一优先级是**事实与算术正确**（A、B 均严格优于 C），第二优先级才是**严格遵守格式约束**（在本题里 A 优于 B）。收集标注时同时守三条纪律：每次随机交换左右显示顺序以对冲位置偏差；明确保留「平局」和「标注者分歧」字段而不是强行二选一；更重要的是**不要把「短」和「正确」在整份数据集里永远绑在同一边**——本题短的 A 赢了，其他需要推导或解释的题里必须有长且完整的回答赢过过短、漏步骤的回答，否则偏好模型和 DPO 学到的只是「越短越好」或「越长越好」的捷径。下一章 4.1 节会直接拿 `(chosen = A, rejected = B)` 算一次完整的 DPO 损失。
+如果这封邮件直接给值班同事用，我会把步骤完整放在第一位，A、B 都排在 C 前面。两份完整的回答里，A 又遵守了篇幅和开场要求，所以选 A。要是 150 字是发送渠道的硬上限，B 根本发不出去，标注规则就得随之调整。
+
+标注时随机交换左右顺序，把平局和分歧保留下来。抽一批长回答胜出的样本，再抽一批短回答胜出的样本。若只看长度就能猜中大部分标签，训练出来的打分器也可能走这条捷径。
 
 ### 1.2 一个标量放不进的东西
 
-Bradley-Terry 假设偏好可传递：若 A 胜 B、B 胜 C，则 A 应胜 C。标注来自很多人，把他们的选择合起来，可以出现 A 胜 B、B 胜 C、C 胜 A。这种循环放不进一个数，模型只能把它压成某个排序，损失停在一个降不下去的地方。RM 的留出准确率有上限，一部分原因在这里，不全是模型容量。
+假设同一封邮件的三份回答各自得 2、1、0 分。按 Bradley–Terry 模型，A 对 B、B 对 C 的胜率都约为 73.1%，A 对 C 也只有 88.1%。即使前两场都照着分数高低选，第三场仍可能选到 C。
 
-多个候选的排序可以写成 Plackett-Luce，仍是同一个标量奖励的排序模型。InstructGPT 的标注就是排序：每个 prompt 让标注者给若干条回答排名，再拆成两两比较。拆出来的比较对彼此相关，他们把同一个 prompt 的所有比较对放进同一个 batch 元素里训练，而不是打散当成独立样本。
+这里能传递的是胜率超过一半的关系。A 对 B、B 对 C 的胜率都超过一半，意味着 $$r_A \gt r_B \gt r_C$$，所以 A 对 C 的胜率也超过一半。一次比较出现冷门很正常。要是换了多批标注者，三组比较的多数意见仍稳定地呈现 A 胜 B、B 胜 C、C 胜 A 的循环，给每份回答各打一个标量分就无法同时拟合这三组胜率。回头看那封邮件，可以先按“150 字是不是硬限制”拆开标注者，再看各组还会不会出现循环。
 
-### 1.3 过优化，以及核对一份 RM
+同一条 prompt 有 $$K$$ 份回答时，可以用 Plackett–Luce 模型对整个排名建模，也可以拆成成对比较。两种做法都能共享同一组标量分数，优化的似然并不相同。[InstructGPT](https://arxiv.org/abs/2203.02155) 让标注者一次对 $$K=4\text{–}9$$ 条回答排序，拆成 $$\binom{K}{2}$$ 个比较对；因为同题拆出的比较对高度相关，他们把同一 prompt 的全部比较对打包进同一个 batch 元素里求平均损失，避免打散后在单题上过拟合。
 
-[Gao 等](https://arxiv.org/abs/2210.10760)把过优化写成一条曲线。他们用一个更强的 RM 充当「真实偏好」的替身，在它的标签上训练代理 RM，再量策略优化过程中两个分数的走向：代理 RM 上的分数可以随着策略离开初始模型继续涨，替身上的分数先升后降。RM 更大、偏好数据更多时，掉头来得更晚。
+### 1.3 奖励过优化，以及上线前怎样核对一份 RM
 
-这条曲线里混着两件事。一件是 RM 本身的泛化误差：没见过的回答，分数不准。另一件是策略在主动找 RM 打分偏高的区域，优化得越久，找到的越多。前者靠更多数据能缓解，后者只要 RM 是有限的就一直存在，KL 约束管的是它。
+[Gao 等](https://arxiv.org/abs/2210.10760) 做了个很巧的实验。用一个更强的模型代替人给偏好标签，再训练一个较弱的代理奖励模型，专门让策略去优化它。沿着训练过程看，代理分一直在涨，回到最初的大模型打分，却会看到分数掉头。这个实验能反复问同一个“裁判”，代价是只测到了两个模型之间的偏差，真人是否也会给出同样的曲线，还要另测。
 
-所以 RM 的训练准确率不是上线指标。后面用三件事情核对一份 RM：留出偏好对上的准确率，[RewardBench](https://arxiv.org/abs/2403.13787) 这类公开基准，以及分数和回答长度的相关性。长度偏差在验证侧是这张相关性，在损失侧是第三节的长度归一化。两处各管一段。
+曲线背后叠着两件事：代理 RM 在分布外回答上的泛化误差，以及策略主动搜索代理 RM 局部漏洞的优化压力。增加标注数据能缓解前者，但只要 RM 是有限近似，后者就一直存在，KL 约束管的正是它。
 
 ![奖励模型过优化（Gao et al.）与 RM 上线前的三项核对](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261009-2.png)
 
-*图 1：左框示意 Gao 等人的奖励模型过优化曲线——随相对 Reference 的距离拉大，代理 RM 分数继续上升而真实偏好先升后降；右框列出核对一份 RM 的三道独立标尺。*
+*图 1：左边是代理奖励和实验中用作参照的奖励模型，右边是给自己的奖励模型做的交叉检查。*
+
+因此 RM 训练集准确率绝不是上线门槛。核对一份标量 RM 至少要并排看三件事：按 **prompt 族**切分的留出偏好准确率（防止改写题泄漏）、外部基准、以及 RM 分数与回答长度的相关性。
+
+[RewardBench 2](https://arxiv.org/abs/2506.01937) 的大部分问题来自先前未用过的 WildChat 提问。事实性、精确指令遵循、数学、安全和 Focus 都要从四条候选里选出一条，随机基线从二选一的 50% 降到 25%。第六项 Ties 单独计分。它既看正确回答是否都排在错误回答前面，又看正误之间的间隔能否大过正确回答内部的分差。把两个同样正确的回答强行拉得很开，也可能丢分。
+
+论文报告新旧基准的均分相差约 20 个点。题和选项都变了，不能把这二十个点当作打分器自身的退步。他们还建议在 RLHF 里试试与策略同源的打分器。真要选型，我会把这一路和外部榜单上表现好的模型分别接到当前策略的输出上，抽一批分歧样本请人盲评。
+
+### 1.4 让裁判把评分依据也写出来
+
+前面那封回滚邮件要求 150 字以内、直接列行动项。字数可以数，写没写清谁在什么时候回滚，却得读懂句子。把后一个要求交给模型，有两种做法。
+
+[DeepSeek-GRM](https://arxiv.org/abs/2504.02495) 先写适用于当前问题的评分原则，再写评价、给分。27B 模型贪婪解码时，[表 2](https://arxiv.org/pdf/2504.02495#page=8) 的四项均分是 69.9。[表 4](https://arxiv.org/pdf/2504.02495#page=9) 去掉生成原则这一步，均分降到 67.5。[表 3](https://arxiv.org/pdf/2504.02495#page=9) 则比较推理时多采几次的收益。随机采一次是 67.9，32 路投票是 71.0，再加 Meta-RM 筛选到 72.8。把 32 路比较放进在线训练之前，最好先量一下裁判每轮要写多少 token，整批策略得等多久。
+
+[Rubrics as Rewards](https://arxiv.org/pdf/2507.17746#page=7) 把要求写成逐题的评分表。显式方法逐条判定再加权，连“避免某个错误”都写成正向标准，做到了才加分。隐式方法把评分表交给裁判整体打分。在 HealthBench 上，直接用量表打分训练得到 23.9%，给量表裁判参考答案是 31.7%，用人工评分表做隐式评分是 34.8%，由参考答案辅助合成评分表则是 35.9%。这几组实验改变的是给裁判的信息，值得和更换策略算法分开比较。
+
+[Qwen3 §4.4](https://arxiv.org/abs/2505.09388) 按任务分流，能写规则的用规则，有参考答案的可由 Qwen2.5-72B-Instruct 对照判分，开放偏好另有奖励模型。[Kimi K3 §4.1.2](https://arxiv.org/abs/2607.24653) 让生成式裁判在组内两两比较，生成评分表、逐项评分并记分。还有一条直接影响胜负的长度限制。给定冷启动模型估出的基准长度 $$\ell_0$$ 和倍率 $$\sigma$$，超过 $$\sigma\ell_0$$ 的候选在比较中判负。这样的规则要单独报触发率，否则很难知道策略到底是在改进内容，还是在学着写短。
 
 ---
 
-## 二、PPO：四个模型，两条冻结
+## 二、在线偏好 RL：从四模型 PPO 到无 Critic 的 RLOO
 
-### 2.1 目标，和 InstructGPT 的三步
+### 2.1 目标与四模型分工
 
-KL 约束下的目标是
+偏好对齐的 KL 约束目标为：
 
 $$
-\max_{\pi}\ \mathbb{E}_{x,\,y\sim\pi}\big[r(x,y)\big] - \beta\,\mathrm{KL}\big(\pi(\cdot\mid x)\,\Vert\,\pi_{\mathrm{ref}}(\cdot\mid x)\big)
+\max_{\pi}\ \mathbb{E}_{x\sim\mathcal{D}}\!\left[\mathbb{E}_{y\sim\pi(\cdot\mid x)}[r(x,y)] - \beta\,\mathrm{KL}\big(\pi(\cdot\mid x)\,\Vert\,\pi_{\mathrm{ref}}(\cdot\mid x)\big)\right]
 $$
 
-InstructGPT 把它拆成三步：SFT、用成对偏好训 RM、再用 PPO 更新策略。PPO 这一步同时在跑四个模型。
+注意这里的散度方向是**反向 KL**（$$\mathrm{KL}(\pi\,\Vert\,\pi_{\mathrm{ref}})$$，惩罚策略往参考模型极低概率的分布外区域漂移），与[中训篇](/LLM-Training-Pipeline-Part3-Midtraining/)用来审计能力遗忘的前向 KL 方向相反。
+
+[InstructGPT](https://arxiv.org/abs/2203.02155) 把它拆成经典三步：SFT、训 RM、再用 PPO 在线更新。PPO 这一步同时挂着四个逻辑角色：
 
 ![PPO 的四个模型与 DPO 的两个模型](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261009-1.png)
 
-*图 2：上排是 PPO，下排是 DPO，同一布局。实线是前向与数据流，虚线表示反向传播梯度；可训练与冻结写在节点文字里。PPO 中本批采样旧策略 $$\pi_{\theta_{\mathrm{old}}}$$ 提供重要性比的分母，冻结 Reference $$\pi_{\mathrm{ref}}$$ 提供 KL 漂移参照，RM 与 Reference 均不接收策略梯度；Critic 由价值损失单独更新。下排同一列里，打分和估值两格是空的。*
+*图 2：同一批 PPO 轨迹提供策略更新和价值回归两种信号。标准离线 DPO 直接复用已有的偏好对，参考对数概率可以预先计算。*
 
-Actor 负责在线采样，本批 rollout 生成时的快照称为**旧策略 $$\pi_{\theta_{\mathrm{old}}}$$**（提供 PPO 重要性比的分母），Reward model 打分，**冻结的 Reference $$\pi_{\mathrm{ref}}$$**（通常是 SFT 起点）提供 KL 漂移参照，Critic 估计状态价值。注意不要把 $$\pi_{\theta_{\mathrm{old}}}$$ 和 $$\pi_{\mathrm{ref}}$$ 混成一个模型：前者每个更新轮次跟着当前策略刷新、管「这一步别迈太大」，后者全程冻结、管「整场训练别离初始模型太远」。Actor 和 Critic 更新，RM 和 Reference 冻结。KL 是约束策略不要离开 SFT 模型，不是损失上的装饰项。
+千万不要把**旧策略 $$\pi_{\theta_{\mathrm{old}}}$$** 和**冻结参考模型 $$\pi_{\mathrm{ref}}$$** 混为一谈：$$\pi_{\theta_{\mathrm{old}}}$$ 是本批 rollout 生成时的当前策略快照，每个外层迭代都会刷新，管的是「这一步更新别迈太远」；$$\pi_{\mathrm{ref}}$$ 通常是 SFT 起点，全程冻结，管的是「整场训练别离底座太远」。
 
-### 2.2 从一条回答到一步更新
+### 2.2 逐 token 奖励、GAE 与 PPO 裁剪
 
-RM 给整条回答一个分数，PPO 要的是每个 token 上的优势。中间有三步。
+RM 只给整条回答一个标量分数，PPO 却要为每个位置 $$t$$ 算优势，中间经过三步。
 
-第一步，把 KL 折进奖励。InstructGPT 写的是在每个 token 上加一项相对 SFT 模型的 KL 惩罚。常见的实现是：每个位置的奖励是这个 token 上相对冻结 $$\pi_{\mathrm{ref}}$$ 的对数概率比，RM 的分数只加在最后一个 token 上。
+第一步，把 KL 惩罚折进逐 token 奖励，RM 分数只在最后一个 token $$T$$ 上加上（符号与[第六篇](/LLM-Training-Pipeline-Part6-RLVR/)对齐）：
 
 $$
 r_t = -\beta\,\log\frac{\pi_{\theta_{\mathrm{old}}}(y_t\mid x,y_{\lt t})}{\pi_{\mathrm{ref}}(y_t\mid x,y_{\lt t})} + \mathbf{1}[t=T]\;r_\phi(x,y)
 $$
 
-这一项是采样时算好的标量数值，不带梯度。
+这一项是采样阶段算好的标量数值，不带梯度。
 
-第二步，Critic 给每个前缀估一个价值 $$V_\psi(s_t)$$，用 GAE 把逐 token 奖励变成优势：
-
-$$
-\delta_t = r_t + \gamma V_\psi(s_{t+1}) - V_\psi(s_t)
-$$
+第二步，定义前缀状态 $$s_t = (x, y_{\lt t})$$、终止状态价值 $$V_\psi(s_{T+1}) = 0$$（LLM RLHF 里折扣因子通常取 $$\gamma = 1.0$$），用 Critic 估计的前缀价值 $$V_\psi(s_t)$$ 和 GAE 计算逐 token 优势：
 
 $$
-\hat{A}_t = \sum_{l\ge 0}(\gamma\lambda)^{l}\,\delta_{t+l}
+\delta_t = r_t + \gamma V_\psi(s_{t+1}) - V_\psi(s_t), \qquad \hat{A}_t = \sum_{l\ge 0}(\gamma\lambda)^{l}\,\delta_{t+l}
 $$
 
-这里要纠掉一个常见误解：**终局奖励并不靠 Critic 才能影响早期动作**。直接算术就能反证：令一条三步轨迹的奖励为 $$(0, 0, 1)$$，设 $$V_\psi \equiv 0$$、$$\gamma = \lambda = 1$$，代入上式得 $$\delta_1 = 0, \delta_2 = 0, \delta_3 = 1$$，于是三步的优势全都是 $$\hat{A}_1 = \hat{A}_2 = \hat{A}_3 = 1$$——即使没有任何价值网络，蒙特卡洛回报本就能把终局奖励传回第 1 个 token。Critic 与 GAE 真正的工程作用是**提供前缀基线以压低策略梯度方差**（顺带吃掉 1.1 节里 RM 那个漂着的常数偏置），并在 $$\lambda \lt 1$$ 时做偏差—方差折中；Critic 估不准时，它引入的是噪声与偏差，而不是「断开了回报回传」。InstructGPT 的 Critic 是从 RM 的权重初始化的，它一开始就带着这份基线估计。
+拿一条 3 步轨迹直接算。逐位置奖励为 $$(0,0,1)$$，令 $$V_\psi\equiv 0$$、$$\gamma=\lambda=1$$，三步的残差就是 0、0、1。从任意一步往后加，得到的优势都是 1。没有价值网络，第一个 token 也能分到最后的奖励。
 
-第三步，PPO 的裁剪目标（参见 [Spinning Up PPO](https://spinningup.openai.com/en/latest/algorithms/ppo.html)）。记 $$\rho_t = \pi_\theta(y_t\mid x,y_{\lt t}) / \pi_{\theta_{\mathrm{old}}}(y_t\mid x,y_{\lt t})$$ 为当前待更新策略相对本批**采样旧策略**的概率比：
+那还要 Critic 做什么？在同策略采样、轨迹完整且不裁剪的情况下，取 $$\gamma=\lambda=1$$，残差求和后只剩下回报减去当前前缀的价值估计。给定前缀，这个基线与接下来采哪个 token 无关，乘上对数概率梯度后期望为零。估得好可以降方差，估得差也可能把方差抬高。等到 [GAE](https://arxiv.org/pdf/1506.02438#page=6) 取 $$\lambda\lt 1$$，中途的价值估计不再完全抵消，自举误差就可能带来偏差。InstructGPT 用 RM 权重初始化了 Critic。
+
+第三步，记当前策略相对本批采样旧策略的概率比 $$\rho_t(\theta) = \pi_\theta(y_t\mid x,y_{\lt t}) / \pi_{\theta_{\mathrm{old}}}(y_t\mid x,y_{\lt t})$$，代入 [PPO 裁剪目标](https://arxiv.org/abs/1707.06347)：
 
 $$
 \mathcal{J}_{\mathrm{PPO}}(\theta) = \mathbb{E}_t\Big[\min\big(\rho_t\hat{A}_t,\ \mathrm{clip}(\rho_t,1-\varepsilon,1+\varepsilon)\hat{A}_t\big)\Big]
 $$
 
-Critic 另有一项回归到回报的价值损失，和策略目标分开更新；RM 与冻结的 Reference 不接受这次策略梯度。
-
-InstructGPT 还报告了一个副作用：只做 PPO，模型在一些公开 NLP 数据集上退步。他们在 PPO 的梯度里混入预训练目标的梯度，把这个版本叫 PPO-ptx。偏好项、KL 项之外，损失里又多了一项语言建模。第三节会看到，Llama 3 在 DPO 里加的 NLL 是同一类补丁。
+Critic 另用以回报为目标的价值损失更新。InstructGPT 同时发现只跑 PPO 会让模型在通用 NLP 评测上退步，于是在梯度里混入预训练交叉熵，称为 **PPO-ptx**；后面 Llama 3 在 DPO 里加的 NLL 项，和它是同一类稳态锚点。
 
 ![PPO-RLHF 的计算链：逐 token 奖励、GAE 与裁剪目标](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261009-4.png)
 
-*图 3：一条回答怎样变成一步更新。实线是数据流，虚线表示反向梯度。KL 折进奖励后是不带梯度的标量；终局 RM 分数不靠 Critic 也能传回早期动作，Critic 与 GAE 用于减基线降方差并做偏差—方差折中，PPO 裁剪比值以采样旧策略 $$\pi_{\theta_{\mathrm{old}}}$$ 为分母。*
+*图 3：一条回答怎样变成一步更新。KL 折进奖励后是不带梯度的标量；终局 RM 分数不靠 Critic 也能传回早期位置，Critic 与 GAE 用于减基线降方差；PPO 裁剪比值以采样旧策略 $$\pi_{\theta_{\mathrm{old}}}$$ 为分母。*
 
-### 2.3 四个模型的账
+### 2.3 奖励涨了，盲评没动
 
-四个模型里，Actor 要自回归采样，这是推理的开销；RM 和 Reference 各做一次前向；Actor 和 Critic 各做一次前向和反向，各带一份优化器状态。Critic 可以和 Actor 共享主干，也可以独立，后者是两份完整的训练显存。并行怎么切这些张量，见[《并行策略到底在切什么》](/What-Each-Parallelism-Actually-Shards/)，这里不重算。
+假如同一周内 RM 分数上涨、回答变长、真人盲评又没动，我会先看三条曲线。
 
-系统上更麻烦的是数据是在线的：每一步更新用的样本，都要由当前策略刚刚采出来。采样和训练绑在一个循环里，采样慢，训练就等。这是 Llama 3 后来说 DPO「更省计算」时比较的对象，也是第七篇异步 rollout 要拆开的那个等待。
+1. **原始分和处理后的分。** 先按题型看分位数，再看裁剪或白化后的奖励与 KL 项各占多少。换了一批低方差问题，除以很小的标准差会放大原本细微的差异。
+2. **价值预测和实际回报。** 分长度看误差。如果初始价值头没校准，可以比较先冻结策略做一段价值回归，和两者同时更新的结果。
+3. **相对参考策略的 KL。** [Ziegler 等](https://arxiv.org/abs/1909.08593) 按实测 KL 和目标的差距调节惩罚。回答变长时，先核对控制器收到的是每条序列的总和还是每 token 平均。
+
+工程上，四个角色可以共享部分底座、分时驻留或卸载到 CPU。省下的显存要和权重搬运时间一起算。若大部分卡在等最后几条长回答，先把一轮拆成生成、判分、同步和反向四段计时，才能判断少放一个模型能省多少。
+
+### 2.4 去掉 Critic 也能跑在线偏好 RL：RLOO、ReMax 与 REINFORCE++
+
+如果整条回答只得到一个分数，还有必要在每个 token 上都估一次价值吗？
+
+对只有终局奖励的任务，可以把 prompt 当作上下文，把整条回答当作一次动作。[Ahmadian 等（2024）§2.3](https://arxiv.org/pdf/2402.14740#page=6) 把 **RLOO（REINFORCE Leave-One-Out）** 用在了这样的 RLHF 场景里。对同一条 prompt $$x$$ 在线独立采样 $$k$$ 条回答 $$\{y^{(1)},\dots,y^{(k)}\}$$，给其中一条算优势时，拿**其余 $$k-1$$ 条回答的平均奖励**作基线。
+
+$$
+\widehat g_{\mathrm{RLOO}} = \frac{1}{k}\sum_{i=1}^{k}\left(R(y^{(i)}, x) - \frac{1}{k-1}\sum_{j\ne i} R(y^{(j)}, x)\right)\nabla_\theta \log\pi_\theta(y^{(i)}\mid x)
+$$
+
+同题独立采 $$k\ge2$$ 条，先把分数当作固定回报。给定其他回答，第 $$i$$ 条的基线就成了常数。它乘上 $$\nabla\log\pi_\theta$$ 再对本条采样取期望，结果为零，所以减掉基线不改变这个同策略估计的期望。若分数来自组内两两对战，别人的分数也会依赖本条，不能直接搬用这个证明。
+
+比如奖励为 $$(1,0,0)$$，留一优势是 $$(1,-0.5,-0.5)$$。换成减全组均值，得到 $$(2/3,-1/3,-1/3)$$。两者只差 $$k/(k-1)$$。再除以组内标准差，各组之间的相对权重才会进一步改变。[GRPO 的分母](/LLM-Training-Pipeline-Part6-RLVR/)就从这里开始影响训练。[ReMax](https://arxiv.org/abs/2310.10505) 用贪婪解码的得分作基线，[REINFORCE++](https://arxiv.org/abs/2501.03262) 则把优势归一化移到了更大的批次。
 
 ---
 
-## 三、DPO 消掉的是在线采样和显式 RM
+## 三、DPO 为什么能直接用一对回答更新策略
 
-### 3.1 三步推导
+### 3.1 从 KL 约束目标到 DPO 的三步推导
 
-2.1 节那个带 KL 约束的目标有闭式的最优解。对每个 prompt，最优策略是 reference 按奖励做指数加权：
+回到 2.1 节的 KL 约束目标。把目标改写成一个相对目标分布的 KL 散度，三行就能推出闭式解（[Rafailov 等，2023](https://arxiv.org/abs/2305.18290)）：
 
-$$
-\pi^{*}(y\mid x) = \frac{1}{Z(x)}\,\pi_{\mathrm{ref}}(y\mid x)\,\exp\Big(\frac{r(x,y)}{\beta}\Big)
-$$
-
-把它反过来解出奖励：
+定义归一化常数 $$Z(x) = \sum_y \pi_{\mathrm{ref}}(y\mid x)\exp\!\big(r(x,y)/\beta\big)$$ 与诱导分布 $$\pi^*(y\mid x) = \frac{1}{Z(x)}\pi_{\mathrm{ref}}(y\mid x)\exp\!\big(r(x,y)/\beta\big)$$，则原目标等价于：
 
 $$
-r(x,y) = \beta\log\frac{\pi^{*}(y\mid x)}{\pi_{\mathrm{ref}}(y\mid x)} + \beta\log Z(x)
+\begin{aligned}
+\mathbb{E}_{y\sim\pi}\big[r(x,y)\big] - \beta\,\mathrm{KL}\big(\pi\,\Vert\,\pi_{\mathrm{ref}}\big)
+&= -\beta\,\mathbb{E}_{y\sim\pi}\!\left[\log\frac{\pi(y\mid x)}{\pi_{\mathrm{ref}}(y\mid x)\exp(r(x,y)/\beta)}\right] \\
+&= -\beta\,\mathrm{KL}\big(\pi(\cdot\mid x)\,\Vert\,\pi^*(\cdot\mid x)\big) + \beta\log Z(x)
+\end{aligned}
 $$
 
-配分函数 $$Z(x)$$ 要对所有可能的回答求和，算不出来。但它只依赖 $$x$$。代进 Bradley-Terry，两条回答的奖励相减，这一项正好消掉。这就是 1.1 节的平移不变性：BT 本来就不关心只依赖 prompt 的常数。把 $$\pi^{*}$$ 换成要训练的 $$\pi_\theta$$，对偏好数据做最大似然：
+假设 $$\beta\gt0$$，归一化常数有限，并允许在参考策略的支撑集上自由选择分布。右边的 KL 在 $$\pi=\pi^*$$ 时取最小值零。反解奖励函数，得到
 
 $$
-\mathcal{L}_{\mathrm{DPO}}(\theta) = -\mathbb{E}_{(x,y_w,y_l)}\Big[\log\sigma\Big(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)} - \beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\Big)\Big]
+r(x,y) = \beta\log\frac{\pi^*(y\mid x)}{\pi_{\mathrm{ref}}(y\mid x)} + \beta\log Z(x)
 $$
 
-成对偏好变成一个分类损失。RM 不必再单独训练，rollout 也不必在线采。Reference 的对数概率仍要，可以提前算好。图 2 下排只留 Policy 和 Reference，少掉的是 Critic，以及那个显式的 reward model。
+$$Z(x)$$ 要对整个回答空间求和，无法直接计算，但它只依赖 $$x$$。把上式代入 Bradley-Terry 胜率模型，两条回答相减时 $$\beta\log Z(x)$$ 恰好消掉。将 $$\pi^*$$ 替换为参数化策略 $$\pi_\theta$$ 并做最大似然，即得 DPO 损失：
 
-推导用了两个假设：偏好服从 Bradley-Terry，策略族能表示那个最优解。$$\beta$$ 在 PPO 里是 KL 的系数，在这里成了分类器的温度，是同一个数。
+$$
+\mathcal{L}_{\mathrm{DPO}}(\theta) = -\mathbb{E}_{(x,y_w,y_l)}\!\left[\log\sigma\!\left(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)} - \beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\right)\right]
+$$
 
-### 3.2 梯度自带的权重，和它不约束的东西
+成对偏好由此变成一个分类损失：不需要单独训 RM，不需要 Critic，也不必在训练循环里同步 rollout；冻结 Reference 的对数概率可以提前算好存盘。推导背后压着两个前提：人类偏好服从 Bradley-Terry，且策略族能表达 $$\pi^*$$。系数 $$\beta$$ 在 PPO 里是 KL 惩罚权重，到这里变成逻辑分类的缩放系数，仍是同一个量。
 
-记隐式奖励 $$\hat{r}_\theta(x,y)=\beta\log\big(\pi_\theta(y\mid x)/\pi_{\mathrm{ref}}(y\mid x)\big)$$。对 $$\theta$$ 求导：
+### 3.2 梯度自带权重，以及为什么 chosen 的概率会不升反降
+
+记隐式奖励 $$\hat{r}_\theta(x,y) = \beta\log\big(\pi_\theta(y\mid x)/\pi_{\mathrm{ref}}(y\mid x)\big)$$，对 $$\theta$$ 求导：
 
 $$
 \nabla_\theta\mathcal{L}_{\mathrm{DPO}} = -\beta\,\mathbb{E}\Big[\sigma\big(\hat{r}_\theta(x,y_l)-\hat{r}_\theta(x,y_w)\big)\,\big(\nabla_\theta\log\pi_\theta(y_w\mid x)-\nabla_\theta\log\pi_\theta(y_l\mid x)\big)\Big]
 $$
 
-括号里是「抬高 chosen、压低 rejected」。前面那个 sigmoid 是权重：隐式奖励把这一对排错得越厉害，权重越接近 1；已经排对而且拉开了，权重趋于 0。算术：训练刚开始，策略等于 reference，两个隐式奖励都是 0，每一对的权重都是 0.5；差拉到 $$\beta\Delta = 1$$ 时权重降到 0.27，拉到 3 时是 0.05。损失自己会把注意力挪到还没分开的样本上。
+括号内执行「抬高 chosen、压低 rejected」，前面的 sigmoid 充当自适应权重：排错越狠权重越接近 1，拉开得越远权重越接近 0。算术上，开训瞬间 $$\pi_\theta = \pi_{\mathrm{ref}}$$，两项隐式奖励皆为 0，每对权重为 **0.5**；当相对差 $$\beta\Delta$$ 拉到 **1** 时权重降到 **0.27**，拉到 **3** 时只剩 **0.05**。
 
-这个损失只约束差。chosen 和 rejected 的对数概率可以一起下降，只要 rejected 掉得更快，损失照样在降。[Pal 等](https://arxiv.org/abs/2402.13228)报告了这种情况：两条回答只差几个 token 时尤其容易出现，chosen 的概率在训练中不升反降。概率从这两条回答上流走，流到哪里，损失不管。
-
-Llama 3 的处理是在 chosen 序列上加一项 NLL，系数 0.2，做法参照 [Pang 等](https://arxiv.org/abs/2404.19733)。报告给的理由是稳定训练：保持生成所需的格式，并且防止 chosen 的对数概率下降。于是这一阶段的总损失里，第四篇的 SFT 项和这一篇的偏好项同时在。
-
-[Azar 等](https://arxiv.org/abs/2310.12036)指出另一处裂缝：偏好若是确定性的，Bradley-Terry 的最优解要求奖励差为无穷，DPO 会把 chosen 与 rejected 的对数比一直往外推，KL 约束名存实亡。IPO 用平方损失把这个比拉向一个有限的目标。记 $$h_\theta$$ 为 3.1 节括号里去掉 $$\beta$$ 的那个对数比之差，$$\tau$$ 为正则强度：
+标准 DPO 只约束差值。为什么连被选中的回答也可能降概率？把两条回答在当前参数上的对数概率梯度记作 $$g_w,g_l$$。用单对样本做一次足够小的普通梯度下降，令 $$c$$ 包含正的学习率、$$\beta$$ 和 sigmoid 权重。
 
 $$
-\mathcal{L}_{\mathrm{IPO}}(\theta) = \mathbb{E}\Big[\Big(h_\theta(x,y_w,y_l)-\frac{1}{2\tau}\Big)^{2}\Big]
+\Delta\log\pi_\theta(y_w\mid x)\ \approx\ c\left(\lVert g_w\rVert^2-g_w^\top g_l\right).
 $$
 
-改的是 BT 到 DPO 的那一步，不是又一个采样技巧。
+取一维的 $$g_w=1,g_l=2$$，更新后两条对数概率分别约少 $$c$$ 和 $$2c$$，相对差反而多了 $$c$$。两条回答完全相同的开头在求和相减时直接抵消。分叉以后，即使又写出相同的词，条件前缀也不同。[DPOP](https://arxiv.org/abs/2402.13228) 关注的正是只改几个词的偏好对。两条序列都降概率时，概率质量会转给别的序列，究竟转给谁，要看生成样本。
 
-### 3.3 离线偏移
+[Llama 3 §4.1.4](https://arxiv.org/pdf/2407.21783#page=16) 在偏好损失外加上 chosen 序列的 NLL，系数为 0.2。[DPOP](https://arxiv.org/abs/2402.13228) 则在胜负 logit 里减去一项惩罚，只有 chosen 的似然低于参考模型时才启动。
 
-分布偏移留在损失外面。偏好对若来自很旧的 policy，当前模型是在做离线分类：分类损失可以继续降，而当前策略实际会生成的回答，可能一条都不在这份数据覆盖的范围里。RM 至少还能给新回答打一个分，哪怕不准；固定的偏好对连这一步都没有。这就是 Gao 那条曲线在没有 RM 时的对应物。
+如果所有人都选 A，训练到什么时候算够？[Azar 等的两候选例子（§5.3.1）](https://arxiv.org/pdf/2310.12036#page=7)里，参考策略均匀，A 对 B 的真实胜率恰好为 1。记 $$h$$ 为策略相对参考模型的对数胜算差。对任意固定的 $$\beta \gt 0$$，只要 $$h$$ 还是有限值，继续增大它就能降低这对样本的 DPO 损失。可要是 A 的真实胜率只有 99%，最优值就回到有限的 $$h=\log(99)/\beta$$。有限样本里没见过 B 赢，和 B 真的没有胜算，训练时很容易混在一起。
 
-1.1 节记录里的 `policy_version` 就是用来量这个距离的。偏好对的两端都比当前策略旧好几轮时，分类准确率说明不了当前策略的偏好。第五节的六轮迭代，是 Llama 3 对这件事的回答。
+**IPO（Identity Preference Optimization）** 给这个差值设了有限目标。原论文式 (17) 取未按长度归一化的序列对数比之差 $$h_\pi(y_w, y_l) = \log\frac{\pi_\theta(y_w\mid x)\pi_{\mathrm{ref}}(y_l\mid x)}{\pi_\theta(y_l\mid x)\pi_{\mathrm{ref}}(y_w\mid x)}$$，用 $$\tau$$ 控制正则强度。
 
-### 3.4 变体：各自改了哪一项
+$$
+\mathcal{L}_{\mathrm{IPO}}(\theta) = \mathbb{E}_{(x,y_w,y_l)}\!\left[\left(h_\pi(y_w, y_l) - \frac{1}{2\tau}\right)^{2}\right]
+$$
 
-其余变体按「改了哪一项」放在一起。
+单看这一对，差值达到 $$\frac{1}{2\tau}$$，损失立刻归零，再往外推反而受罚。但务必注意：**原论文的 IPO 没有除以回答长度**，而主流框架 TRL 的实现主动加了长度平均——这一口径差留在 4.1 节对着源码行数拆清。
 
-| 方法 | 数据 | Reference | 改的是哪一项 | 代价 |
+### 3.3 旧回答还管用吗
+
+数据还会过期。策略很快学会区分“有无铺垫”，之后最常犯的错变成“漏写责任人”。如果训练集里压根没有两份都很简洁、只在责任人上有区别的邮件，继续压低训练损失也补不上这条反馈。
+
+[Llama 3](https://arxiv.org/abs/2407.21783) 分轮采集新偏好。[OAIF](https://arxiv.org/abs/2402.04792) 走得更近，每次更新时让当前策略采一对回答，当场比较。[Online IPO 与 IPO-MD](https://arxiv.org/abs/2403.08635) 研究采样策略如何改变偏好博弈的解。[XPO](https://arxiv.org/abs/2405.21046) 则给探索额外的激励。选择时先量人工标注或模型裁判能多快给出新鲜比较。
+
+### 3.4 主流变体对照：各自改了哪一项
+
+把常见变体按「相对标准 DPO 改了哪一块」排在同一张表里：
+
+<div style="overflow-x:auto" markdown="1">
+
+| 方法 | 数据形态 | Reference | 改的是哪一项 | 主要代价与边界 |
 |---|---|---|---|---|
-| DPO | 成对 | 需要，可预计算 | 基准形式 | 只约束差；序列对数概率是和，带长度 |
-| IPO | 成对 | 需要 | logistic 换成平方损失，对数比有有限目标 | 多一个正则强度要定 |
-| KTO | 不配对的好/坏标签 | 需要 | 不用成对形式，按得失不对称加权 | 好坏样本的比例和权重要自己平衡 |
-| ORPO | 成对 | 不需要 | SFT 的 NLL 加一项 odds ratio，一个阶段做完 | 没有 reference 约束，漂移靠 NLL 项拉住 |
-| SimPO | 成对 | 不需要 | 平均对数概率当隐式奖励，另加目标间隔 | 无 reference 也无显式 NLL 锚，漂移只靠长度归一与间隔控制；间隔 γ 是新超参 |
-| 长度归一化 DPO | 成对 | 需要 | 对数比先除以回答长度 | 差的量级变了，系数不能照搬 |
+| **DPO** | 成对 | 需要（可预计算） | 基准形式 | 只约束差值；序列对数概率为求和，天然耦合长度 |
+| **IPO**（论文原式） | 成对 | 需要 | logistic 换成平方损失，对数比设有限目标 $$\frac{1}{2\tau}$$ | 正则 $$\tau$$ 需重定；注意框架实现是否额外做了长度平均 |
+| **KTO** | 非配对好/坏标签 | 需要 | 放弃成对形式，按前景理论对得失不对称加权 | 需平衡好/坏样本比例与不对称权重 $$\lambda_D, \lambda_U$$ |
+| **ORPO** | 成对 | 不需要 | SFT 交叉熵叠加 odds ratio 偏好项，单阶段完成 | 无 Reference 约束，防漂移主要靠 NLL 项 |
+| **SimPO** | 成对 | 不需要 | 长度平均对数概率作隐式奖励，加目标间隔 $$\gamma$$ | 无 Reference 锚点；间隔 $$\gamma$$ 与 $$\beta$$ 敏感 |
+| **长度归一化 DPO（Tülu 3）** | 成对 | 需要 | Policy 与 Reference 的序列对数概率各除以回答长度 | 不等长时不能沿用原推导，需重调 $$\beta$$ |
 
-KTO 对应的是前景理论里的得失：人对损失比对同等的收益更敏感，它把好样本和坏样本分开加权，不要求它们成对。线上的点赞、点踩天然就是这种形态。它不是 DPO 的小改。ORPO 把偏好项写成两条回答的 odds 之比，$$\mathrm{odds}=p/(1-p)$$，和 NLL 加在一起，没有 reference，也没有单独的 SFT 阶段。
+</div>
 
-SimPO 去掉 reference，用序列上的平均对数概率当隐式奖励，并要求 chosen 比 rejected 高出一个间隔 $$\gamma$$：
+[KTO](https://arxiv.org/abs/2402.01306) 借用前景理论的损失厌恶，直接消化线上点赞/点踩这类单条二元信号，不要求同题成对；[ORPO](https://arxiv.org/abs/2403.07691) 用 $$\mathrm{odds} = p/(1-p)$$ 把 SFT 与偏好对比揉成一步，省掉了参考模型。
 
-$$
-\mathcal{L}_{\mathrm{SimPO}}(\theta) = -\mathbb{E}\Big[\log\sigma\Big(\frac{\beta}{\lvert y_w\rvert}\log\pi_\theta(y_w\mid x)-\frac{\beta}{\lvert y_l\rvert}\log\pi_\theta(y_l\mid x)-\gamma\Big)\Big]
-$$
-
-它的理由是：生成时用的是每个 token 的概率，训练的隐式奖励却是整条的对数概率之和，两者差一个长度。Tulu 3 公开采用的长度归一化 DPO 保留 reference，只做这一处改动：
+[SimPO](https://arxiv.org/abs/2405.14734) 用每 token 平均对数概率构造隐式奖励，去掉 Reference，再引入目标间隔 $$\gamma$$。这是训练时选择的评分函数，逐词生成并不需要先算完一整条候选的平均似然。
 
 $$
-\mathcal{L}_{\mathrm{LN\text{-}DPO}}(\theta) = -\mathbb{E}\Big[\log\sigma\Big(\frac{\beta}{\lvert y_w\rvert}\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)}-\frac{\beta}{\lvert y_l\rvert}\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\Big)\Big]
+\mathcal{L}_{\mathrm{SimPO}}(\theta) = -\mathbb{E}\!\left[\log\sigma\!\left(\frac{\beta}{\lvert y_w\rvert}\log\pi_\theta(y_w\mid x)-\frac{\beta}{\lvert y_l\rvert}\log\pi_\theta(y_l\mid x)-\gamma\right)\right]
 $$
 
-除以长度之后，括号里的量从「整条的和」变成「每个 token 的平均」，小了大约一个回答长度的倍数。同样的 $$\beta$$ 乘上去，分类器的温度完全不同。Tulu 3 报告的 $$\beta$$ 是 5，Llama 3 没做归一化，是 0.1。这两个数不在同一个量纲上，不能互相参考。
+[Tülu 3 §5.4.1](https://arxiv.org/pdf/2411.15124#page=27) 保留了冻结 Reference，只吸纳了长度归一化这一处改动（表中称 `DPO-norm`）：
 
-这张表是「改了哪一项」的对照，不是排名。Tulu 3 在自己的设置里比过几种，选了长度归一化的 DPO；那是它的数据和底座上的结论。
+$$
+\mathcal{L}_{\mathrm{LN\text{-}DPO}}(\theta) = -\mathbb{E}\!\left[\log\sigma\!\left(\frac{\beta}{\lvert y_w\rvert}\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)}-\frac{\beta}{\lvert y_l\rvert}\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\right)\right]
+$$
+
+这里有一个细节。对数比里只依赖题目的常数，在两边各除以不同的长度后，剩下一个与 $$1/\lvert y_w\rvert-1/\lvert y_l\rvert$$ 成比例的项。原来从序列奖励差推出 DPO 的消去步骤就不再成立。一对回答都长 $$L$$ 时，这一对相当于把 $$\beta$$ 换成 $$\beta/L$$。各对的 $$L$$ 不同，就没法拿一个全局系数抵消。若连同一对的两条回答都不等长，差值甚至可能变号。Tülu 3 最终配方（表 20）取 $$\beta=5$$，8B 和 70B 的学习率为 `5e-7` 和 `2e-7`，都训一轮。
 
 ---
 
-## 四、损失里那几行
+## 四、损失代码、归一口径与 mask 边界
 
-### 4.1 最小 DPO 损失逻辑（对照 TRL [`v0.16.1`](https://github.com/huggingface/trl/blob/v0.16.1/trl/trainer/dpo_trainer.py) `DPOTrainer`）
+### 4.1 核对 TRL `v0.19.1`：cDPO、IPO 归一口径与 NLL 项
 
-对照固定版本 TRL [`v0.16.1` `dpo_trainer.py`](https://github.com/huggingface/trl/blob/v0.16.1/trl/trainer/dpo_trainer.py) 在 `loss_type == "sigmoid"`、散度为 reverse KL 时的路径：先算 policy 两条序列对数概率之差 `logratios` 和 reference 之差 `ref_logratios`，再取两者之差 `logits`（等价于两条隐式对数比相减），最后把 $$\beta$$ 乘在 `logits` 上进 logistic。下面 6 行为该分支的**最小逻辑示意**（变量名对齐 `v0.16.1` `dpo_loss`，标准 sigmoid DPO 仍用序列求和）：
+为与[SFT 篇](/LLM-Training-Pipeline-Part4-SFT/)保持同一版本基线，下面直接核对固定标签 **TRL [`v0.19.1` `trl/trainer/dpo_trainer.py`](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/dpo_trainer.py)** 的真实路径（以下 7 行对应 [`dpo_loss` L1012–L1038](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/dpo_trainer.py#L1012-L1038) 在默认 `reverse_kl`、非 `reference_free` 与 `loss_type == "sigmoid"` 下的最小逻辑）：
 
 ```python
 logratios = chosen_logps - rejected_logps
 ref_logratios = ref_chosen_logps - ref_rejected_logps
-logits = logratios - ref_logratios                       # reverse_kl 分支
+logits = logratios - ref_logratios                       # dpo_trainer.py L1012-L1020
 losses = (
     -F.logsigmoid(self.beta * logits) * (1 - self.label_smoothing)
     - F.logsigmoid(-self.beta * logits) * self.label_smoothing
-)
+)                                                        # dpo_trainer.py L1034-L1038
 ```
 
-这六行和 3.1 节的公式逐项对应。同一文件里 `loss_type == "ipo"` 的长度归一化发生在**平方损失之前、构造序列对数概率之际**，而非「先算完平方损失再把最终 loss 除以长度」：
+这里有两处很容易被忽略的源码细节：
 
-1. **形成平均 log-prob（[`concatenated_forward`](https://github.com/huggingface/trl/blob/v0.16.1/trl/trainer/dpo_trainer.py)）**：当 `self.loss_type == "ipo"` 时，先按各自 completion 的有效 token 数归一化序列对数概率 `all_logps = all_logps / loss_mask.sum(-1)`（policy 与 reference 都按各自长度取均值）；
-2. **计算 IPO 平方损失（[`dpo_loss`](https://github.com/huggingface/trl/blob/v0.16.1/trl/trainer/dpo_trainer.py)）**：再用平均后的 `chosen_logps`、`rejected_logps` 与对应 reference 构造相对差 `logits`，代入 `(logits - 1 / (2 * self.beta)) ** 2`。
+- **`self.label_smoothing` 实现的是保守 DPO（cDPO）**：当 `label_smoothing = 0` 时就是标准 DPO；当偏好标注存在噪声（设翻转概率为 $$\epsilon \gt 0$$）时，把 `label_smoothing` 设为 $$\epsilon$$ 会按 $$(1-\epsilon)$$ 与 $$\epsilon$$ 混合正反两项，防止模型对噪声标签过度自信。此外，同一文件的 [`concatenated_forward` L1546–L1554](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/dpo_trainer.py#L1546-L1554) 通过 `rpo_alpha` 在 chosen 上叠加交叉熵 `nll_loss`，对应的正是 Pang 等人与 Llama 3 的 NLL 稳态项。
+- **TRL 的 IPO 实现相对 Azar 等原论文改了两处**：3.2 节写过，[Azar 等式 17](https://arxiv.org/abs/2310.12036) 定义的是**未长度归一化**的序列对数比差 $$h_\pi$$ 配正则参数 $$\tau$$。但 TRL `v0.19.1` 做了两项工程改动：
+  1. 在 [`concatenated_forward` L1556–L1557](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/dpo_trainer.py#L1556-L1557)，当 `self.loss_type == "ipo"` 时，**先在构造序列对数概率之际强制除以各自 completion 长度**：`all_logps = all_logps / loss_mask.sum(-1)`（Policy 与 Reference 各自按长度取均值）；
+  2. 在 [`dpo_loss` L1059–L1061](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/dpo_trainer.py#L1059-L1061)，直接复用 `self.beta` 代替论文里的 $$\tau$$，写出 `losses = (logits - 1 / (2 * self.beta)) ** 2`。
 
-把位置写反会直接算出完全不同的结果（甚至连符号都翻转）。用一组不等长算术验证（见仓库脚本 [scripts/verify_series_math.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_series_math.py)）：设 chosen / rejected 有效长度分别为 `2` 和 `4`，policy 序列对数概率和为 `-3.0` / `-4.0`，reference 为 `-2.0` / `-2.5`，$$\beta = 1$$：
-- **正确归一化（先平均后求差再平方）**：policy 平均为 `-1.5` / `-1.0`，reference 平均为 `-1.0` / `-0.625`，相对差为 `(-1.5 - (-1.0)) - (-1.0 - (-0.625)) = -0.125`，IPO loss 为 `(-0.125 - 0.5)² = 0.390625`；
-- **错误实现（先用序列和算平方再除长度）**：未归一化相对差是 `(-3 - (-2)) - (-4 - (-2.5)) = +0.5`，平方项 `(0.5 - 0.5)² = 0`，事后再怎么除长度都是 `0`（完全掩盖了真实误差）。
+这意味着：第一，拿 TRL 跑 `loss_type="ipo"` 时，目标差值 $$\frac{1}{2\beta}$$ 约束的是**每 token 平均对数比之差**，不能照搬未归一化论文公式里的 $$\tau$$ 量级；第二，归一化必须发生在**求差平方之前**，把顺序写反会直接算错甚至翻转符号。用一组不等长算术验证（对应仓库脚本 [scripts/verify_series_math.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_series_math.py)）：设 chosen 与 rejected 有效长度分别为 `2` 和 `4`，Policy 序列对数概率和为 `-3.0` / `-4.0`，Reference 为 `-2.0` / `-2.5`，$$\beta = 1$$：
 
-再回到标准 sigmoid DPO（不改回长度平均），把 1.1 节单位换算题的那一对 `(chosen = A, rejected = B)` 代进上面六行，亲手算一次数值（教学假设，不看框架代码就能复算）：
+- **TRL 正确顺序（先按长度平均，再求差平方）**：Policy 平均为 `-1.5` / `-1.0`，Reference 平均为 `-1.0` / `-0.625`，相对差 `(-1.5 - (-1.0)) - (-1.0 - (-0.625)) = -0.125`，IPO 损失为 `(-0.125 - 0.5)² = 0.390625`；
+- **错误顺序（先用序列和算平方再事后除长度）**：未归一化相对差是 `(-3.0 - (-2.0)) - (-4.0 - (-2.5)) = +0.5`，平方项 `(0.5 - 0.5)² = 0`，事后再怎么除长度都得到 `0`，把真实误差彻底藏没了。
 
-- 设当前待更新策略 $$\pi_\theta$$ 给出的序列对数概率为：`chosen_logps = -3.0`、`rejected_logps = -4.0`；
-- 设冻结的 reference $$\pi_{\mathrm{ref}}$$ 给出的序列对数概率为：`ref_chosen_logps = -2.0`、`ref_rejected_logps = -2.5`；
-- 两条隐式对数比分别为：`chosen_logps - ref_chosen_logps = -3.0 - (-2.0) = -1.0`，`rejected_logps - ref_rejected_logps = -4.0 - (-2.5) = -1.5`；
-- 偏好相对差：`logits = logratios - ref_logratios = (-3.0 - (-4.0)) - (-2.0 - (-2.5)) = +0.5`（与 `(-1.0) - (-1.5)` 等价）；
-- 教学取 $$\beta = 1.0$$、`label_smoothing = 0`，代入 `losses = -log σ(0.5) = log(1 + e^{-0.5}) ≈ 0.4741`（约 **0.474**），对应的梯度权重 $$\sigma(-0.5) \approx 0.378$$。
+用这组两条短序列的假设数值，再跑标准 DPO。取 $$\beta=1$$，标签平滑为零。策略刚好等于参考模型时，差值是零，损失 $$\ln 2\approx0.6931$$。现在 chosen 的对数概率比参考模型低 1.0，rejected 低 1.5。差值变成 $$+0.5$$，损失反而降到 0.4741，sigmoid 梯度权重约 0.378。只画总损失会漏掉 chosen 的下滑，所以我会把两条对数概率和它们的差一起画出来。
 
-这组极简算术直接暴露了 3.2 节说的核心现象：此时 chosen 的绝对对数概率 `-3.0` **已经低于** reference 的 `-2.0`（绝对概率在往下掉），但只要 rejected 掉得更狠（`-4.0` 相对 `-2.5` 掉了 `1.5`），相对差 `+0.5` 仍然为正，DPO 损失仍然在往下走。没有把 `chosen_logps` 与 `rejected_logps` 分开画监控曲线，只看总损失下降，根本看不出 chosen 的绝对概率其实在下滑。
+### 4.2 两条回答分别在哪些位置计分
 
-### 4.2 序列对数概率是怎么加出来的
-
-`chosen_logps` 是一个数，它是怎么从逐 token 的 logits 加出来的，决定了上面六行算的是什么。下面是这一步的最小写法，`labels` 已经和 `logits` 对齐。
+给定模型的原始输出和未移位的标签，下面按回答分别求和或取均值。`format_mask` 在需要排除的格式 token 位置为真，三份输入前两维一致。
 
 ```python
-# logits: [B, T, V]；labels: [B, T]，prompt 和 padding 处为 -100；format_mask: [B, T]
-tok_logps = logits.log_softmax(-1).gather(2, labels.clamp(min=0)[..., None]).squeeze(-1)
-loss_mask = (labels != -100) & ~format_mask      # 只留回答正文
-seq_logps = (tok_logps * loss_mask).sum(-1)       # DPO：求和
-seq_logps_ln = seq_logps / loss_mask.sum(-1)      # 长度归一化 DPO：再除以正文长度
+def response_scores(logits, labels, format_mask):
+    y = labels[:, 1:]
+    keep = (y != -100) & ~format_mask[:, 1:].bool()
+    n = keep.sum(-1)
+    if (n == 0).any():
+        raise ValueError("empty completion after masking")
+    z = logits[:, :-1][keep].float()
+    lp = z.log_softmax(-1).gather(1, y[keep][:, None]).squeeze(1)
+    totals = lp.new_zeros(len(n)).index_add(0, keep.nonzero()[:, 0], lp)
+    return totals, totals / n
 ```
 
-有三处细节最容易把实现写歪，但机制要说精确。先看共享 prompt：如果两条回答共用**完全相同的 prompt token 与位置**、前向是确定性的、且采用**序列求和**，即使误把 prompt 位置也加进了对数概率，policy 与 reference 在 prompt 上的对数概率差是一个共享常数 $$c$$，在两条回答相减的 $$(c+w)-(c+l)=w-l$$ 中**严格抵消**（哪怕 policy 与 reference 分布已经不同）。真正会破坏抵消的是**对两条回答分别做长度归一化**：$$\frac{c+w}{L_p+L_w} - \frac{c+l}{L_p+L_l}$$，只要 chosen 和 rejected 长度 $$L_w \ne L_l$$，共享 prompt 项 $$c$$ 就消不掉了；非确定性算子或两路截断不一致也会打破抵消。因此代码层面仍应明确只统计 completion，彻底排除 prompt 与 padding。第三处是 `ref_chosen_logps` 必须与训练使用同一套 mask 与归约口径：预计算 reference 时用了一版 mask，训练时换了一版，两边加的就不是同一批 token。第四篇的 mask 单测在这里要多一条断言：policy 和 reference 的 `loss_mask` 逐位相等。
+有三处值得用一对不等长的回答测一下。
 
-求和还是求平均，决定了长度怎样进损失。求和时，长回答的对数比幅度天然更大，一对里哪条更长，直接影响这个差的符号和大小。3.4 节的长度归一化改的就是最后一行。
+1. **共同前缀。** 在同一策略内，完全相同的 prompt 对数概率和做差会消掉。长度平均后，若把同一个常数分别除以两个不同长度再相减，就会留下额外一项。最直接的办法是两边都只算回复。
+2. **截断。** 同一条长 prompt 和长短不同的回复拼起来再左截断，可能得到两段不同的历史。两边进入回答前都解码一次，先对齐实际可见的输入，再比似然。
+3. **预计算 `ref_logps` 的 mask 与归约口径漂移**：离线缓存 Reference 对数概率时用了一版 mask 或截断规则，训练时换了另一版（或把序列和当长度均值喂进去），两边算出来的就不是同一批 token。[SFT 篇](/LLM-Training-Pipeline-Part4-SFT/)的 mask 单测到这里必须多加一条断言：Policy 与 Reference 的 `loss_mask` 逐位一致。
 
-### 4.3 格式 token 和那项 NLL
+### 4.3 格式 token 与那项 0.2 倍 NLL
 
-chosen 与 rejected 必须是同一套 chat template 渲染的。要注意的是，尽管两条回答的终止符（如 EOS / `eot_id`）是同一个词表 ID，但它们出现在不同回答之后，各自的条件前缀 $$(x, y_w)$$ 与 $$(x, y_l)$$ 并不相同，因此数学上并非处于相同条件。Llama 3 在自己的配方里选择在 DPO 损失中 mask 掉所有格式与终止符 token（上面代码里的 `format_mask`），报告给出的工程观察是：不 mask 时模型会出现尾部重复或过早输出终止符，并把它归因于对比损失在格式 token 上形成冲突目标。这与第四篇同属一类显式声明，但**Llama 3 的做法不应写成所有 DPO 实现的硬性规定**——是否屏蔽格式/终止符要按模板和实测决定并写进配置；若按 Llama 3 方案屏蔽，同一个终止符在 SFT 里进损失、在 DPO 里出损失，两阶段的 mask 恰好相反。
+`chosen` 与 `rejected` 必须经同一套 chat template 渲染。虽然两条回答末尾的终止符（如 `<|eot_id|>` 或 `<|im_end|>`）是同一个词表 ID，但它们分别挂在不同的条件前缀 $$(x, y_w)$$ 和 $$(x, y_l)$$ 之后，数学上并不是同一条件概率。
 
-那项系数 0.2 的 NLL 加在 chosen 上，3.2 节已经写过它挡的是什么。
+[Llama 3 §4.1.4](https://arxiv.org/pdf/2407.21783#page=16) 提到，把这些格式 token 放进对比项，可能引起重复或过早结束。他们在 DPO 对比损失里屏蔽了两边的 header 和终止符，又给 chosen 加了 0.2 倍的 NLL。报告没有逐位展开额外 NLL 的 mask。复现时应分开检查两项，尤其要确认谁在教模型停下来。
 
 ![DPO 变体分组与 Llama 3 损失里的两处算法修改](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261009-3.png)
 
-*图 4：上半部分按「相对标准 DPO 改了哪一项」归类四种常见变体；下半部分拆开 Llama 3 的 DPO 损失——同一套模板渲染下虚线框格式 token 被同时屏蔽，chosen 额外加上系数 0.2 的 NLL 项，虚线箭头为回到可训练 Policy 的梯度。*
+*图 4：上半部分按「相对标准 DPO 改了哪一项」归类四组常见变体（注明 TRL IPO 按长度平均且以 $$\beta$$ 替代 $$\tau$$ 的口径差异）；下半部分拆解 Llama 3 的两处修改：屏蔽格式 token，并在 chosen 上加 0.2 倍 NLL。*
 
 ---
 
-## 五、六轮本身就是迭代
+## 五、多轮迭代、在线回归与合成偏好数据
 
-### 5.1 Llama 3 的一轮里发生了什么
+### 5.1 Llama 3 六轮迭代：RM 要全量，DPO 只要最新
 
-Llama 3 最大模型的 DPO 学习率是 $$10^{-5}$$，$$\beta = 0.1$$。后训练共六轮，每轮是 SFT 再 DPO。把一轮拆开，报告写了下面这些环节。
+Llama 3 405B 的后训练跑了六轮，每轮都是「采样与标注 → 训 RM → 拒绝采样 + SFT → DPO（LR $$10^{-5}, \beta = 0.1$$）→ 权重平均」。把一轮拆开（[§4.1–§4.2](https://arxiv.org/abs/2407.21783)）：
 
-| 环节 | 报告写明的做法 | 它在回答哪个问题 |
+<div style="overflow-x:auto" markdown="1">
+
+| 环节 | Llama 3 报告记录的做法 | 解决的核心问题 |
 |---|---|---|
-| 采样 | 每轮部署多个模型做标注，每个 prompt 的两条回答来自两个不同的模型；这些模型的数据配比和对齐配方不同 | 一对回答之间要有真实的能力差异 |
-| 标注 | 标注者给偏好强度打四档；可以再编辑 chosen，得到「编辑后 > chosen > rejected」的排序 | 偏好有强弱，不只是胜负 |
-| RM | 在预训练 checkpoint 上训练，用到当时全部的偏好数据；只留两条回答差距明显的样本 | RM 要覆盖尽量宽的分布 |
-| SFT | 第四篇写过：用 RM 做拒绝采样，留下的回答进 SFT | RM 在这里是筛子，不是 RL 的奖励 |
-| DPO | 只用最近几批偏好数据；只留前两档强度的样本 | 偏好对要靠近当前策略 |
-| 平均 | 对同一阶段里用不同数据版本或超参得到的模型做权重平均 | 压低单次运行的方差 |
+| **采样** | 部署上一轮多个不同配方的模型，每题从**两个不同模型**各采一条回答 | 拉开候选之间的真实能力差异，避免同分布微弱对比 |
+| **标注** | 偏好强度分四档（`significantly better` 等），允许标注者直接编辑 chosen，形成 `edited > chosen > rejected` | 区分强弱偏好并补足高质量上限 |
+| **RM** | 在预训练 checkpoint 上训练，使用**当时累积的全部偏好数据**，只保留前两档强度的样本 | 打分器需要覆盖尽量宽的响应分布 |
+| **SFT** | 用 RM 对候选做拒绝采样（$$K=10\text{–}30$$），结合合成与精修数据微调 | RM 在这里充当离线数据筛子 |
+| **DPO** | **只用最近几批偏好数据**，同样只保留前两档强度的样本 | 离线分类对分布偏移极其敏感，必须贴近当前策略 |
+| **权重平均** | 对同一阶段不同数据版本或超参跑出的 checkpoint 做模型平均 | 压低单次运行方差（前提同[中训篇的 souping](/LLM-Training-Pipeline-Part3-Midtraining/)） |
 
-RM 和 DPO 用的数据范围不同，这是整张表里最要紧的一行。RM 用全部历史数据，因为它是一个打分器，见得越多越好。DPO 只用最新的批次，因为它是 3.3 节那个离线分类，数据离当前策略越远越没用。同一份偏好数据，按它要喂给谁，新鲜度的要求相反。1.1 节的 `annotation_batch` 字段就是为这个筛选留的。
+</div>
 
-偏好数据主要来自上一轮表现最好的几个模型，所以每轮都比一份固定的离线集更靠近当前 policy。这就是 online / iterative DPO，不必另起一个算法名。
+这是 Llama 3 团队在各轮的取舍。旧批次能扩大奖励模型见过的回答范围，较新的候选则更接近当轮策略。保留生成模型和标注批次，才有机会验证这种取舍在自己的数据上有没有用。
 
 ![Llama 3 一轮后训练里偏好数据的两种用法](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261009-5.png)
 
-*图 5：Llama 3 的一轮。实线是轮内流程，虚线表示这一轮的模型回到下一轮采样。RM 用全部批次的偏好数据，DPO 只用最近的批次。*
+*图 5：Llama 3 单轮后训练里偏好数据的分流。RM 消耗全部累积批次并服务拒绝采样，DPO 仅消耗最近批次；两处均只保留前两档偏好强度。*
 
-表里最后一行的平均和第三篇的 souping 是同一类操作：同一个起点分出去的几次运行，在权重上取平均。它成立的前提也相同。
+### 5.2 什么时候值得在线采样
 
-### 5.2 PPO 被试过，然后放下
+[Llama 3 §4.1.4](https://arxiv.org/pdf/2407.21783#page=16) 记录了他们选 DPO 的理由。大模型上更省计算，指令遵循等任务表现更好。要换到开头的回滚邮件，我会先跑一批当前策略的输出。要是失败类型还在已有偏好对里，先复用离线数据。要是生成内容已经变了，先补一轮当下的难例。
 
-他们试过 PPO 这类 on-policy 算法。报告里的结论是：对大规模模型，DPO 需要的计算更少，效果更好，尤其在 IFEval 这类指令遵循的基准上。
+再往前走，在线采样能缩短从发现错例到拿到反馈的时间。RLOO 省去价值模型，[异步采样](/LLM-Training-Pipeline-Part7-Agentic/)可以减少等长回答的空转，代价是要处理策略版本滞后。生成式评分还能按题改标准，代价是多跑一次甚至几十次裁判。把新增正确回答数除以额外卡时，分开列出等待和判分开销，才能判断下一轮该投在哪。
 
-这句话比较的是两套系统。2.3 节的四模型循环要在线采样、要 Critic、要把采样和训练绑在一起；DPO 的六轮把「在线」拆成了轮与轮之间的一次批量采样和标注，轮内是纯离线训练。代价是策略和数据之间始终隔着一轮。Llama 3 用轮数和「只用最新批次」来缩这个距离，没有把它消掉。
+### 5.3 合成偏好管线与长度控制评测
 
-### 5.3 换掉的是标注者
+[Constitutional AI](https://arxiv.org/abs/2212.08073) 用书面原则引导批评、改写与比较。放到偏好数据流水线里，我会把生成候选和评估候选分开。
 
-Constitutional AI 用书面原则让模型生成和修改偏好。它有两段：先让模型按原则批评并改写自己的回答，用改写后的回答做监督微调；再让模型按原则在成对回答里选更好的一条，用这些选择训练偏好模型，再做 RL。对照图 2，四个模型的位置都没变，换掉的是偏好标签的来源：从人，换成了按书面原则判断的模型。这是 RLAIF 的一条路径。
-
-奖励信号在这里仍然来自模型，不来自环境里的验证器。1.3 节的过优化、1.2 节的标量假设，都原样适用，还多了一层：判断者和被训练者如果是同一个家族的模型，它的偏差会被自己学回去。第八篇写 judge 的自我增强偏差，是同一件事在评估侧的样子。规则能判对错的题目，留到下一篇。
+- **同一个问题，怎么挑出一正一负？** [UltraFeedback](https://arxiv.org/abs/2310.01377) 让多个模型回答同一问题，再分维度打分。[Tülu 3 §5.2.1](https://arxiv.org/pdf/2411.15124#page=22) 从模型池里随机选出四个模型生成候选，裁判按帮助性、指令遵循、诚实性和真实性打分。四项均分最高的回答作 `chosen`，再从均分更低的回答里随机抽一条作 `rejected`。比如四份回答得 5、4、3、1 分，5 分的对手也可能是 4 分那份。另有一批问题把自家 SFT 模型的回答和外部模型的回答配成一对。
+- **剥离长度红利的评测**：自动裁判普遍偏爱长回答，盲目看原始胜率会把模型训成话痨。[Length-Controlled AlpacaEval（Dubois 等，2024）](https://arxiv.org/abs/2404.04475) 用回归模型显式控制输出长度差异后再估计胜率，已成为检测「是不是靠写长骗分」的常规标尺。同时要警惕另一层隐患：当裁判模型和被训策略同属一个家族时，模型容易学会迎合裁判的措辞偏好——这种自我增强偏差在评估侧的治理见[蒸馏与评估篇](/LLM-Training-Pipeline-Part8-Distill-Eval/)。
 
 ---
 
-## 六、排查：先看哪个信号
+## 六、排障指南：损失曲线很漂亮时，先查什么
 
-偏好优化的故障和第二篇的 spike 不一样，损失曲线通常很好看。下面这张表是把前面几节的机制倒过来读得到的检查顺序，信号都来自 1.1 节的记录和训练日志。
+偏好对齐出事故极少表现为[预训练篇](/LLM-Training-Pipeline-Part2-Pretrain/)那种剧烈 loss spike，更多是训练曲线一路顺滑、人工盲测或线上体验悄悄变差。遇到异常，先把常见症状倒查到具体信号：
 
-| 现象 | 先看的信号 | 对照 | 只动这一个旋钮 |
+<div style="overflow-x:auto" markdown="1">
+
+| 现象 | 最先核查的信号 | 受控对照 | 优先调整项 |
 |---|---|---|---|
-| 分类损失在降，人工胜率不动 | 偏好对两端的 `policy_version` 离当前策略几轮 | 用当前策略重新采一小批，标注后看准确率 | 换更新的偏好批次，不是加训练步数 |
-| chosen 的对数概率在降 | chosen 和 rejected 的对数概率分开画，不只画差 | 两条回答的编辑距离；很近的对单独统计 | chosen 上的 NLL 项 |
-| 回答越来越长 | RM 分数与长度的相关；偏好对里 chosen 比 rejected 长的比例 | 长度配平的子集上重测胜率 | 损失是否长度归一化；归一化后重定系数 |
-| 尾部重复，或突然输出终止符 | 格式 token 是否在损失里 | 4.2 节的 mask 断言 | `format_mask` |
-| RM 分数涨，人工评估掉 | 策略相对 reference 的 KL | 留出偏好集、RewardBench 上的 RM 准确率 | KL 系数；或者停在更早的 checkpoint |
-| 换了 reference 之后损失跳变 | 预计算的 `ref_logps` 对应的版本 | 抽样重算 reference 对数概率 | 重算，不是调学习率 |
+| **分类损失在降，人工胜率不动** | 偏好对的 `policy_version` 离当前策略几轮 | 用当前策略现采一小批标注，重测准确率 | 换最新策略生成的偏好批次，不要继续加步数 |
+| **chosen 对数概率持续下滑** | 拆开画 `chosen_logps` 与 `rejected_logps` | 统计高重合度（小编辑距离）样本占比 | 在 chosen 上加 NLL 项（如 `0.2×`）或切 DPOP |
+| **回答越来越长、废话变多** | RM 分数与长度相关性；数据里 `chosen` 更长的比例 | 在长度配平子集与 LC-AlpacaEval 上重测胜率 | 切长度归一化并重定 $$\beta$$，或加篇幅硬上限 |
+| **尾部重复，或突然吐出终止符** | 格式/终止符是否在 `loss_mask` 内 | 核对策略与参考模型 `loss_mask` 逐位一致 | 按模板实测调整 `format_mask` |
+| **RM 分数涨，人工评测反掉** | 策略相对 $$\pi_{\mathrm{ref}}$$ 的 KL 散度 | 留出 prompt 族准确率、RewardBench 2 与同源性 | 提高 KL 系数 / 换早停 checkpoint / 换同源或 Rubric RM |
+| **换参考模型或配置后损失跳变** | `ref_logps` 缓存元数据与当前配置差异 | 抽样重算一小批 `ref_logps` 逐条比对 | 命中下方失效项时全量重算，不要靠调 LR 硬压 |
 
-第三行里「chosen 比 rejected 长的比例」值得在训练之前就算出来。偏好数据里如果好回答系统性地更长，不做归一化的损失学到的第一件事就是写长，这和 RM 的长度偏差是同一个来源，只是没有经过 RM。
+</div>
 
-再补两份工程里最常踩的排查清单：
+其中有两个高频排障现场值得单独过一遍检查顺序：
 
-**排查一：RM 离线准确率在升，人工盲测胜率却没动。** 按四步拆开查：第一，检查训练与留出偏好对是不是按 **prompt 族**切分的——同一道题的轻微改写若横跨训练与验证，离线准确率是在测记忆；第二，在回答长度相近的子集上重算胜率，排除离线涨分只来自「更会偏爱长回答」；第三，检查评测是否做了双序交换并留了人工复核样本；第四，单独统计**「两条回答其实都错了」的比例**——在两条都算错的题上挑出语气更顺眼的一条，能让 RM 离线分类准确率上升，却不会转化为线上用户认可的正确率提升。
+**其一，RM 离线准确率在涨，人工盲测却纹丝不动。** 按四步收窄范围：(1) 确认训练与留出偏好对是按 **prompt 族**切分的，防止同题改写泄漏；(2) 在回答长度相近的子集上重算准确率，排除涨分全来自偏爱长答；(3) 核对评测是否做了双序位置交换与人工复核；(4) 单独统计**「两条候选其实都错了」的样本占比**——在两错相权里挑出语气更顺眼的一条，能让离线分类准确率漂亮上涨，却换不来线上真实可用性。
 
-**排查二：预计算的 `ref_logps` 何时必须全部失效重算。** 下表六项只要任意一项发生变化，旧缓存就不能继续复用（只改学习率或 batch size 才允许复用）：
+**其二，离线缓存的 `ref_logps` 什么时候必须作废？** 如果缓存存的是未经缩放的参考对数概率，单改学习率、batch size 或 $$\beta$$ 都可以复用。下面五类改动要检查参考分布、输入序列、计分位置和归约方式。
 
-| 变动项 | 旧 `ref_logps` 还能不能用 | 原因 |
+<div style="overflow-x:auto" markdown="1">
+
+| 变动项 | 旧 `ref_logps` 处置 | 原因 |
 |---|---|---|
-| `reference` checkpoint 版本 | **作废，全量重算** | 锚点分布已变 |
-| `tokenizer` 或 `chat template` | **作废，全量重算** | 切分出的 token ID 序列已变 |
-| 截断上限 `max_len` 或截断方向 | **作废，重算受影响样本** | 参与求和的尾部 token 已变 |
-| `loss_mask` / `format_mask` 边界 | **作废，全量重算** | Policy 与 Reference 统计的 token 集合不再逐位一致 |
-| 归约口径（序列求和 ↔ 长度平均） | 若已存 `n_tokens` 可换算，否则重算 | 量纲差一个回答长度倍数（如 Llama 3 的 0.1 vs Tulu 3 的 5） |
+| `reference` checkpoint 版本 | **作废，全量重算** | 参考分布锚点已变 |
+| `tokenizer` 或 `chat template` | **作废，全量重算** | 渲染切分出的 token ID 序列已变 |
+| 截断上限 `max_len` 或截断方向 | **作废，重算受影响样本** | 参与归约的尾部 token 集合已变 |
+| `loss_mask` / `format_mask` 边界 | **作废，全量重算** | Policy 与 Reference 统计的位置不再逐位对齐 |
+| 归约口径（序列求和 ↔ 长度平均） | 已存每条回答的有效计分长度 `n_tokens` 可换算，否则重算 | 各自用掩码后非零的计分长度换算，不能直接用整段输入长度 |
+
+</div>
 
 ---
 
-## 七、交出去的是带偏好的策略，还不是可验证的推理
+如果只能再做一次实验，我会复用表 18 那份起点，固定 batch 和学习率日程，给标准 DPO 和长度归一化 DPO 各扫一组 $$\beta$$，在第一轮和第三轮末尾都存 checkpoint。拿同一批新问题，按候选长度差分桶，分别看原始胜率、长度接近时的胜率、chosen 的绝对对数概率和终止符异常率。
 
-把这一轮对齐压回三组可核对的对账单：
-
-- **偏好假设与离线偏移**：Bradley-Terry 假定可传递标量奖励，确定性偏好下推到 DPO 会把对数比推向无穷（IPO 用平方损失拉住）；离线偏好对要查产生它们时的 `policy` 版本，留出集准确率之外同时核对 RewardBench。
-- **谁在场、KL 放在哪**：PPO 同时挂四个模型，Actor 与 Critic 更新，RM 与冻结 Reference 不接受策略梯度；必须分清本批采样旧策略 $$\pi_{\theta_{\mathrm{old}}}$$（重要性比分母）与冻结 Reference $$\pi_{\mathrm{ref}}$$（KL 参照），且终局奖励不靠 Critic 就能传回早期动作，Critic+GAE 用于降方差。DPO 省掉在线采样与显式 RM，仍需 Reference 对数概率（缓存随模板/mask/reference 变动而失效）；标准序列求和下共享 prompt 项会抵消，但长度归一化后未必抵消，代码仍应严格只统计 completion；是否屏蔽格式 token 按配置声明而非全行业硬规。
-- **长度偏差分两头查**：验证侧查 RM 分数与回答长度的相关性，损失侧查有没有做长度归一化。
-
-当对错能由明确规则判定时，学出来的 RM 就不再是必要的中间层；下一篇接收的输入是第一篇预留的 `problem`、`verifier`/`grader` 版本，以及同题采样出的 `rollout` 与 `reward` 日志。
+最后回到那封邮件。一个模型把铺垫删干净了，另一个连回滚责任人也删了。若裁判偏爱短回答，后者也能涨分。把“是否写明责任人”单列出来复核，才知道下一批偏好对应该怎么采。像“有没有超过 150 字”这样的约束，直接交给[可执行的判题器](/LLM-Training-Pipeline-Part6-RLVR/)就好。
 
 ---
 
 ## 参考资料
 
-- [Ouyang et al., InstructGPT](https://arxiv.org/abs/2203.02155)（三步流程、逐 token KL 惩罚、PPO-ptx）
-- [Schulman et al., PPO](https://arxiv.org/abs/1707.06347) / [GAE](https://arxiv.org/abs/1506.02438)
-- [Gao et al., Scaling Laws for Reward Model Overoptimization](https://arxiv.org/abs/2210.10760)
-- [Rafailov et al., DPO](https://arxiv.org/abs/2305.18290)（闭式解、配分函数相消、梯度权重）
-- [Azar et al., IPO](https://arxiv.org/abs/2310.12036)
-- [Ethayarajh et al., KTO](https://arxiv.org/abs/2402.01306)
-- [Hong et al., ORPO](https://arxiv.org/abs/2403.07691) / [Meng et al., SimPO](https://arxiv.org/abs/2405.14734)
-- [Pal et al., DPO-Positive](https://arxiv.org/abs/2402.13228)（chosen 对数概率下降）
-- [Pang et al., Iterative Reasoning Preference Optimization](https://arxiv.org/abs/2404.19733)（DPO 加 NLL 项）
-- [Lambert et al., RewardBench](https://arxiv.org/abs/2403.13787)
-- [Llama 3 Herd of Models](https://arxiv.org/abs/2407.21783)（4.1.4：$$\beta$$、格式 token mask、NLL 系数 0.2；4.2：偏好数据与六轮）
-- [Tulu 3](https://arxiv.org/abs/2411.15124)（长度归一化 DPO）
-- [Bai et al., Constitutional AI](https://arxiv.org/abs/2212.08073)
+- [Ouyang et al., Training language models to follow instructions with human feedback / InstructGPT (arXiv:2203.02155)](https://arxiv.org/abs/2203.02155)
+- [Ziegler et al., Fine-Tuning Language Models from Human Preferences (arXiv:1909.08593)](https://arxiv.org/abs/1909.08593)（自适应 KL 控制器）
+- [Schulman et al., PPO (arXiv:1707.06347)](https://arxiv.org/abs/1707.06347) / [GAE (arXiv:1506.02438)](https://arxiv.org/abs/1506.02438)
+- [Gao et al., Scaling Laws for Reward Model Overoptimization (arXiv:2210.10760)](https://arxiv.org/abs/2210.10760)
+- [Rafailov et al., Direct Preference Optimization / DPO (arXiv:2305.18290)](https://arxiv.org/abs/2305.18290)
+- [Azar et al., A General Theoretical Paradigm to Understand Learning from Human Preferences / IPO (arXiv:2310.12036)](https://arxiv.org/abs/2310.12036)
+- [Ahmadian et al., Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs / RLOO (arXiv:2402.14740)](https://arxiv.org/abs/2402.14740)
+- [Li et al., ReMax (arXiv:2310.10505)](https://arxiv.org/abs/2310.10505) / [Hu et al., REINFORCE++ (arXiv:2501.03262)](https://arxiv.org/abs/2501.03262)
+- [Guo et al., Direct Language Model Alignment from Online AI Feedback / Online DPO (arXiv:2402.04792)](https://arxiv.org/abs/2402.04792) / [Calandriello et al., Online IPO (arXiv:2403.08635)](https://arxiv.org/abs/2403.08635) / [Xie et al., XPO (arXiv:2405.21046)](https://arxiv.org/abs/2405.21046)
+- [Ethayarajh et al., KTO (arXiv:2402.01306)](https://arxiv.org/abs/2402.01306) / [Hong et al., ORPO (arXiv:2403.07691)](https://arxiv.org/abs/2403.07691) / [Meng et al., SimPO (arXiv:2405.14734)](https://arxiv.org/abs/2405.14734)
+- [Pal et al., Smaug / DPO-Positive (arXiv:2402.13228)](https://arxiv.org/abs/2402.13228) / [Pang et al., Iterative Reasoning Preference Optimization (arXiv:2404.19733)](https://arxiv.org/abs/2404.19733)
+- [Llama 3 Herd of Models (arXiv:2407.21783)](https://arxiv.org/abs/2407.21783)（§4.1.4 DPO、格式 token mask 与 0.2 NLL；§4.2 六轮迭代与偏好数据分流）
+- [Tülu 3: Pushing Frontiers in Open Language Model Post-Training (arXiv:2411.15124)](https://arxiv.org/abs/2411.15124)（§5.2–§5.4、表 18 与表 20 长度归一化 DPO）
+- [Liu et al., Inference-Time Scaling for Generalist Reward Modeling / DeepSeek-GRM & SPCT (arXiv:2504.02495)](https://arxiv.org/abs/2504.02495)
+- [Gunjal et al., Rubrics as Rewards: Reinforcement Learning Beyond Verifiable Domains (arXiv:2507.17746)](https://arxiv.org/abs/2507.17746)
+- [Qwen3 Technical Report (arXiv:2505.09388)](https://arxiv.org/abs/2505.09388)（§4.4 General RL 三层奖励）
+- [Kimi K3: Open Frontier Intelligence (arXiv:2607.24653)](https://arxiv.org/abs/2607.24653)（§4.1.2 Agentic GRM、四步 Rubric 协议与篇幅硬上限）
+- [Lambert et al., RewardBench (arXiv:2403.13787)](https://arxiv.org/abs/2403.13787) / [Malik et al., RewardBench 2 (arXiv:2506.01937)](https://arxiv.org/abs/2506.01937)
+- [Cui et al., UltraFeedback (arXiv:2310.01377)](https://arxiv.org/abs/2310.01377) / [Dubois et al., Length-Controlled AlpacaEval (arXiv:2404.04475)](https://arxiv.org/abs/2404.04475) / [Bai et al., Constitutional AI (arXiv:2212.08073)](https://arxiv.org/abs/2212.08073)
+- [TRL `v0.19.1` `trl/trainer/dpo_trainer.py`](https://github.com/huggingface/trl/blob/v0.19.1/trl/trainer/dpo_trainer.py)（`dpo_loss` L1012–L1061、`concatenated_forward` L1546–L1557）

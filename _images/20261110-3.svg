@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 780" role="img" aria-labelledby="title desc">
   <title id="title">Full FT 与 LoRA：同一份 Mask 梯度，不同的参数写回范围</title>
-  <desc id="desc">损失集合 T 发出的同一份反传梯度，在 Full FT 中更新全部权重并靠 checkpoint 回退，在 LoRA 中冻结主干只更新旁路低秩增量；两者均需过通用切片 backward transfer 与 KL 审计。</desc>
+  <desc id="desc">损失集合 T 发出的各自的反传梯度，在 Full FT 中更新全部权重并靠 checkpoint 回退，在 LoRA 中冻结主干只更新旁路低秩增量；两者均需过通用切片 backward transfer 与 KL 审计。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -41,7 +41,7 @@
 
   <rect class="ivory" x="900" y="198" width="280" height="126" rx="16"/>
   <text class="label" x="1040" y="238">工程与公开锚点</text>
-  <text class="small" x="1040" y="268">Llama 3 / Tulu 3 公开采用</text>
+  <text class="small" x="1040" y="268">Llama 3 / Tülu 3 公开采用</text>
   <text class="small" x="1040" y="296">回退依赖保存 Checkpoint</text>
 
   <!-- Lower Branch: LoRA -->
@@ -50,12 +50,12 @@
   <rect class="blue" x="540" y="462" width="300" height="62" rx="14"/>
   <text class="on" x="690" y="500">原底座权重 W（冻结）</text>
   <rect class="orange" x="540" y="540" width="300" height="68" rx="14"/>
-  <text class="on" x="690" y="572">低秩增量 ΔW = B·A</text>
-  <text class="sd" x="690" y="596">仅旁路可训练（未报 rank 不补）</text>
+  <text class="on" x="690" y="572">ΔW = (α/r) B·A</text>
+  <text class="sd" x="690" y="596">核对 MLP / MoE，独立扫学习率</text>
 
   <rect class="ivory" x="876" y="462" width="304" height="146" rx="16"/>
   <text class="label" x="1028" y="504">工程可回退性与边界</text>
-  <text class="small" x="1028" y="536">卸载 ΔW 即可无损退回底座</text>
+  <text class="small" x="1028" y="536">保留原权重，可卸载旁路</text>
   <text class="small" x="1028" y="566">长序列下激活与 Logits 仍可能</text>
   <text class="small" x="1028" y="592">先于参数占满显存</text>
 

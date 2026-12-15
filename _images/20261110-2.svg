@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 840" role="img" aria-labelledby="title desc">
   <title id="title">指令数据的三条构造路线与准入契约</title>
-  <desc id="desc">对比人工精写、多轮拒绝采样与大规模多领域打包加 sample masking 三种公开构造方式，并统一收敛到 role、loss mask 与生成 lineage 三项准入契约。</desc>
+  <desc id="desc">对比社区筛选与人工编写、多轮拒绝采样与大规模多领域打包加 sample masking 三种公开构造方式，并统一收敛到 role、loss mask 与生成 lineage 三项准入契约。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -30,9 +30,9 @@
   <text class="head" x="52" y="124">1. 公开配方的三类数据来源</text>
 
   <rect class="ivory" x="52" y="150" width="880" height="156" rx="20"/>
-  <text class="label" x="492" y="194">路线 A：人工精写与公开混合（LIMA / Tulu 3）</text>
-  <text class="small" x="492" y="228">LIMA 用约 1,000 条人工高质样本验证指令形式迁移</text>
-  <text class="small" x="492" y="258">Tulu 3 公开全套混合与超参（8B LR 5e-6、70B 2e-6，2 epoch，batch 128，4096；RS 因性价比低未入终版）</text>
+  <text class="label" x="492" y="194">路线 A：筛选、编写与公开数据混合（LIMA / Tülu 3）</text>
+  <text class="small" x="492" y="228">LIMA 的 1,000 条训练样本中，750 条来自社区，200 条由作者编写，另有 50 条来自指令集</text>
+  <text class="small" x="492" y="258">Tülu 3 公开混合与超参（8B 5e-6、70B 2e-6、sum loss、2 epoch、batch 128、4096）</text>
 
   <rect class="ivory" x="52" y="336" width="880" height="170" rx="20"/>
   <text class="label" x="492" y="380">路线 B：多轮 Rejection Sampling 闭环（Llama 3，共六轮后训练）</text>
@@ -59,7 +59,7 @@
   <text class="small" x="1390" y="385">3. 生成 Lineage（由哪一版模型、哪一版 Prompt 与过滤规则产出）</text>
 
   <rect class="blue" x="1032" y="486" width="716" height="114" rx="20"/>
-  <text class="on" x="1390" y="532">SFT 训练批次（全局有效分母 |𝒯| 与 Mask 一同写进配置）</text>
+  <text class="on" x="1390" y="532">SFT 训练批次（记录掩码和损失归约方式）</text>
   <text class="sd" x="1390" y="566">跨 micro-batch 先累加 token loss 再除以全局 |𝒯|，防短回答梯度被二次放大</text>
 
   <rect class="orange" x="1152" y="648" width="476" height="84" rx="18"/>

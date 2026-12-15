@@ -60,7 +60,7 @@
   <rect class="ivory" x="1210" y="478" width="230" height="86" rx="16"/>
   <rect class="ivory" x="1470" y="478" width="230" height="86" rx="16"/>
   <text class="label" x="1080" y="514">未选中</text>
-  <text class="small" x="1080" y="540">这一 step 无梯度</text>
+  <text class="small" x="1080" y="540">该 token 不给 FFN 梯度</text>
   <text class="label" x="1325" y="514">选中的 8 个</text>
   <text class="small" x="1325" y="540">收到该 token 的梯度</text>
   <text class="label" x="1585" y="514">共享专家</text>
@@ -73,7 +73,7 @@
   <text class="sd" x="1340" y="652">过载专家的 bias 减小，门控值仍用原分数</text>
   <text class="sd" x="1340" y="676">另有一条很弱的序列均衡损失，α = 1e-4</text>
 
-  <text class="note" x="52" y="770">数字是 DeepSeek-V3：除前三层外，每层 1 个共享专家 + 256 个路由专家，每 token 激活 8 个，且最多送到 4 个节点。</text>
+  <text class="note" x="52" y="770">数字是 DeepSeek-V3：除前三层外，每层 1 个共享专家 + 256 个路由专家，每 token 激活 8 个，训练部署限最多 4 个节点。</text>
   <text class="note" x="52" y="804">负载均衡若做成强辅助损失，会和语言模型损失抢梯度。bias 更新在优化器之外，按步调，不把均衡项直接加进 loss。</text>
   <text class="note" x="52" y="838">共享专家不走 Router，每个 token 都经过；谁收到梯度写在节点文字里，不用颜色或虚线区分。</text>
 </svg>

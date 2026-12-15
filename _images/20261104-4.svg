@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 930" role="img" aria-labelledby="title desc">
   <title id="title">一条工具轨迹上：哪些 token 进损失，奖励在哪里出现</title>
-  <desc id="desc">模型的文字与调用进损失，环境返回的观察不进；两种结尾标记都要学；终端奖励只在任务结束时出现，梯度回到所有可训练的片段。</desc>
+  <desc id="desc">模型的文字与调用进损失，环境返回的观察不进；只监督要求模型生成的结尾；终端奖励只在任务结束时出现，梯度回到所有可训练的片段。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -39,19 +39,19 @@
   <text class="small" x="299.0" y="230">任务</text>
   <rect class="blue" x="376" y="160" width="190" height="96" rx="14"/>
   <text class="on" x="471.0" y="202">assistant 载荷</text>
-  <text class="sd" x="471.0" y="230">想法 + 调用（不含 header）</text>
+  <text class="sd" x="471.0" y="230">想法 + 调用 + 采样停止符</text>
   <rect class="dash" x="578" y="160" width="200" height="96" rx="14"/>
   <text class="label" x="678.0" y="202">tool</text>
   <text class="small" x="678.0" y="230">观察</text>
   <rect class="blue" x="790" y="160" width="190" height="96" rx="14"/>
   <text class="on" x="885.0" y="202">assistant 载荷</text>
-  <text class="sd" x="885.0" y="230">想法 + 调用（不含 header）</text>
+  <text class="sd" x="885.0" y="230">想法 + 调用 + 采样停止符</text>
   <rect class="dash" x="992" y="160" width="200" height="96" rx="14"/>
   <text class="label" x="1092.0" y="202">tool</text>
   <text class="small" x="1092.0" y="230">观察</text>
   <rect class="blue" x="1204" y="160" width="180" height="96" rx="14"/>
   <text class="on" x="1294.0" y="202">assistant 载荷</text>
-  <text class="sd" x="1294.0" y="230">最终回答 + 停止符</text>
+  <text class="sd" x="1294.0" y="230">最终回答 + 采样停止符</text>
   <rect class="orange" x="1426" y="160" width="322" height="96" rx="18"/>
   <text class="on" x="1587.0" y="202">终端奖励</text>
   <text class="sd" x="1587.0" y="230">测试或约束检查</text>
@@ -80,18 +80,18 @@
   <path class="flow" d="M1590 256C1590 518 1500 518 1392 518" marker-end="url(#arrow)"/>
   <text class="lsmall" x="1418" y="440">标量权重（非梯度）</text>
   <rect class="ivory" x="52" y="620" width="540" height="120" rx="18"/>
-  <text class="label" x="322.0" y="660">两种结尾都要学</text>
-  <text class="small" x="322.0" y="688">发出调用后停下，等环境返回</text>
-  <text class="small" x="322.0" y="712">或给出最终回答，结束任务</text>
+  <text class="label" x="322.0" y="660">区分采样停止符与外部注入</text>
+  <text class="small" x="322.0" y="688">调用与最终回答可以共用同一结束符</text>
+  <text class="small" x="322.0" y="712">预填文本与脚手架外补 EOS 不进 RL action_mask</text>
   <rect class="ivory" x="630" y="620" width="540" height="120" rx="18"/>
   <text class="label" x="900.0" y="660">观察不进损失，但进算力</text>
-  <text class="small" x="900.0" y="688">仍在上下文里</text>
-  <text class="small" x="900.0" y="712">后面每个动作都要对它做注意力</text>
+  <text class="small" x="900.0" y="688">仍在上下文里，后面每个动作都要对它做注意力</text>
+  <text class="small" x="900.0" y="712">截断或摘要后须保留真实输入视图 h_k</text>
   <rect class="ivory" x="1208" y="620" width="540" height="120" rx="18"/>
   <text class="label" x="1478.0" y="660">一个比特，整条轨迹共享</text>
-  <text class="small" x="1478.0" y="688">式子里分不出第 1 步和第 16 步</text>
-  <text class="small" x="1478.0" y="712">组内基线只减掉任务难度</text>
-  <text class="note" x="52" y="806">蓝色是进入 SFT 损失或 RL action_mask 的载荷片段（不含推理注入的 header），虚线边框是只作条件的片段；虚线箭头是反向梯度，实线为数据与标量权重。</text>
-  <text class="note" x="52" y="840">工具定义渲染在 system 里，也是 token：schema 版本变了，模型的输入就变了。</text>
-  <text class="note" x="52" y="874">把观察也放进损失，模型会学着自己写观察：发出调用后不等环境返回，直接续写一段像返回值的文字。</text>
+  <text class="small" x="1478.0" y="688">式子里分不出第 1 轮和第 16 轮</text>
+  <text class="small" x="1478.0" y="712">组内相对优势本身不定位出错轮次</text>
+  <text class="note" x="52" y="806">本例蓝色载荷既是 SFT 目标也是 RL 采样动作，实际训练要分开标注，虚线框只作条件；实线为数据与标量权重，虚线箭头为反向梯度。</text>
+  <text class="note" x="52" y="840">工具定义渲染在 system 里，也是 token：schema 版本变了，模型的输入就变了；异步训练需用 TITO 避免重分词错位。</text>
+  <text class="note" x="52" y="874">调用完成后交给脚手架执行。模型自己写出的返回文本，不能作为工具已经执行的证据。</text>
 </svg>

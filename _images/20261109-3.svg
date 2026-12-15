@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 880" role="img" aria-labelledby="title desc">
   <title id="title">领域续训的三个决策：起点、配比与防遗忘审计</title>
-  <desc id="desc">DeepSeekMath 从代码 base 出发续训 500B token；报告明确验证保留 20% 代码稳住代码评测，工程上用通用切片审计防遗忘。</desc>
+  <desc id="desc">DeepSeekMath 从代码 base 出发续训 500B token；含 20% GitHub 代码的配方保住了代码评测表现，工程上用通用切片审计防遗忘。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -28,11 +28,11 @@
   <path class="ink" d="M52 76C520 74 1280 78 1748 75" stroke-width="2.5"/>
 
   <rect class="blue" x="52" y="140" width="400" height="110" rx="22"/>
-  <text class="on" x="252" y="186">DeepSeek-Coder-Base 7B</text>
-  <text class="sd" x="252" y="216">起点：代码 base，不是通用 base</text>
+  <text class="on" x="252" y="186">DeepSeek-Coder-Base-v1.5 7B</text>
+  <text class="sd" x="252" y="216">从代码底座出发</text>
   <rect class="ivory" x="52" y="282" width="400" height="88" rx="18" stroke-dasharray="10 8"/>
-  <text class="label" x="252" y="318">起点消融（可选但便宜）</text>
-  <text class="small" x="252" y="348">代码出发 &gt; 通用出发，迁移不对称</text>
+  <text class="label" x="252" y="318">起点消融（表 6，1.3B 对照）</text>
+  <text class="small" x="252" y="348">GSM8K 代码起点 21.9，通用 19.1</text>
 
   <path class="flow" d="M452 195H560" marker-end="url(#arrow)"/>
 
@@ -60,8 +60,8 @@
 
   <rect class="ivory" x="560" y="430" width="700" height="150" rx="22"/>
   <text class="label" x="910" y="478">防遗忘靠配比与通用切片双保险</text>
-  <text class="small" x="910" y="510">报告明确验证：保留 20% 代码稳住 HumanEval / MBPP；10% 自然语言列在配比中</text>
-  <text class="small" x="910" y="540">工程检查：10% 自然语言只是配比；在冻结通用集上算 backward transfer 与 KL</text>
+  <text class="small" x="910" y="510">整套配方含 20% GitHub 代码，HumanEval 和 MBPP 表现得以维持</text>
+  <text class="small" x="910" y="540">用冻结通用集检查任务分差，再用前向 KL 查分布漂移</text>
 
   <rect class="orange" x="1360" y="430" width="388" height="150" rx="22"/>
   <text class="on" x="1554" y="482">DeepSeekMath-Base 7B</text>
@@ -71,10 +71,10 @@
 
   <rect class="ivory" x="52" y="430" width="400" height="150" rx="22"/>
   <text class="label" x="252" y="478">消融的反直觉结果</text>
-  <text class="small" x="252" y="510">arXiv 10% 在他们的消融里</text>
-  <text class="small" x="252" y="540">没有带来可测的提升</text>
+  <text class="small" x="252" y="510">单独 arXiv 语料在表 8–9 消融里</text>
+  <text class="small" x="252" y="540">数学表现没有一致改善</text>
 
-  <text class="note" x="52" y="660">配比数字来自 DeepSeekMath 技术报告。续训与退火升配的边界在预算与幅度：几十 B 调权重是退火，几百 B 换分布是续训。</text>
-  <text class="note" x="52" y="696">arXiv 的结论不是「arXiv 没用」，是「这个规模、这组评测下没测出用处」——把直觉上该有用的数据也放进消融名单。</text>
+  <text class="note" x="52" y="660">配比数字来自 DeepSeekMath 技术报告（§2.3）。续训与短退火的区别在分布变动幅度与预算量级，并非固定 token 分界线。</text>
+  <text class="note" x="52" y="696">要估计最终混合中 10% arXiv 的边际收益，需要在原配方里等量替换这部分数据后再测。</text>
   <text class="note" x="52" y="732">产出仍是 base model：懂更多数学，但监督信号的位置没变。</text>
 </svg>

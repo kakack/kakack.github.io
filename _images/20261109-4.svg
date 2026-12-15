@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 900" role="img" aria-labelledby="title desc">
   <title id="title">长上下文：分阶段升级，每一步都有 gate</title>
-  <desc id="desc">Llama 3 六个阶段从 8K 到 128K，DeepSeek-V3 用 YaRN 两阶段从 4K 到 128K；每次升级都要通过短任务不回退与 NIAH 达标两道检查。</desc>
+  <desc id="desc">Llama 3 六个阶段从 8K 到 128K，DeepSeek-V3 用 YaRN 两阶段从 4K 到 128K；Llama 3 要求每级短任务恢复且 NIAH 全对，V3 展示的是 SFT 后的 NIAH 结果。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -25,7 +25,7 @@
     </marker>
   </defs>
   <rect class="bg" width="1800" height="900"/>
-  <text class="title" x="52" y="58">长上下文：分阶段升级，每一步都有 gate</text>
+  <text class="title" x="52" y="58">长上下文：分阶段升级路径对照</text>
   <path class="ink" d="M52 76C520 74 1280 78 1748 75" stroke-width="2.5"/>
 
   <rect class="panel" x="52" y="108" width="1696" height="300" rx="26"/>
@@ -46,13 +46,11 @@
   <path class="ink" d="M140 650H1660" stroke-width="3"/>
   <path class="flow" d="M160 634H560V584H1020V534H1480"/>
   <text class="small" x="340" y="622">4K（预训练）</text>
-  <text class="small" x="790" y="572">32K，batch 1920</text>
-  <text class="small" x="1250" y="522">128K，batch 480</text>
+  <text class="small" x="790" y="572">32K，batch 1920（每步 6,291 万个位置）</text>
+  <text class="small" x="1250" y="522">128K，batch 480（每步 6,291 万个位置）</text>
   <text class="small" x="1600" y="522">LR 7.3e-6</text>
-  <polygon points="560,584 592,552 624,584 592,616" class="green"/>
-  <polygon points="1020,534 1052,502 1084,534 1052,566" class="green"/>
 
-  <text class="note" x="52" y="760">台阶是示意；阶段数、step、batch、学习率来自各自技术报告。绿色菱形是升级 gate：短任务不回退，且当前长度 NIAH 真达标。</text>
-  <text class="note" x="52" y="796">数据原料是第一篇留下的整篇长文档；长文档升采样会同时拉偏来源配比，按来源标签复查，不要只看长度这一个变量。</text>
+  <text class="note" x="52" y="760">台阶为示意；阶段数、step、batch、学习率来自各自技术报告。绿色菱形为 Llama 3 的逐级准入 gate（短任务恢复且 NIAH 达标）；V3 128K NIAH 为 SFT 后结果。</text>
+  <text class="note" x="52" y="796">数据原料是第一篇留下的整篇长文档；长文档升采样可能改变来源配比，按来源标签复查，不要只看长度这一个变量。</text>
   <text class="note" x="52" y="832">NIAH 是 gate，不是终点：RULER 式多任务评测显示不少模型在标称长度之前就退化。宣称 128K 和在 128K 可用是两回事。</text>
 </svg>

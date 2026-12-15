@@ -11,21 +11,19 @@ pinned: false
 
 ---
 
-第一篇交过来的输入已经定死：冻结的 tokenizer、定好配比的 mixture 与训练/验证切片、写死序列边界的 packed sequence、可重放的 sample order，以及能指回具体批次和文档的 manifest。从这一步起，优化器才第一次看到 token。
+[Llama 3](https://arxiv.org/abs/2407.21783) 405B 的训练报告里，8,192 张 H100 跑 8K 序列时，MFU 是 43%。可把 [Meta 模型卡](https://huggingface.co/meta-llama/Llama-3.1-405B#hardware-and-software)里的 3,084 万 GPU 小时和论文里的 15.6 万亿 token 放到一起，按 $$C \approx 6ND$$ 反推，只得到 34.5%。差的这八个多百分点，能全算在集群停机头上吗？
 
-预训练在做的事很窄。读到截至位置 $$t$$ 的上下文 $$x_{\le t}$$ 后，模型在位置 $$t$$ 输出词表上的分布，预测下一个 token $$x_{t+1}$$，训练最小化下一个 token 的负对数似然。它不负责「变成助手」，也不负责证明某个架构先进。本篇要回答的是：这个目标在一个 step 里怎么流动，Scaling Laws 到底替你决定了什么，Dense 和 MoE 改变的是哪一种梯度，学习率日程为什么会卡住后面的数据实验，以及 loss 突然跳起来时，该看哪个信号、动哪个旋钮。
+先得知道两个数字各自数了什么。单步的有效目标 token 数决定梯度怎么平均，累计训练 token 数和 GPU 小时决定怎样估算吞吐；遇到一次 loss 跳变，还得知道这一步到底喂了哪些文档、从哪份状态开始重放。预训练的目标本身很窄——读到 $$x_{\le t}$$，预测 $$x_{t+1}$$，最小化负对数似然。从[第一篇](/LLM-Training-Pipeline-Part1-Overview-and-Data-Engineering/)冻结 tokenizer、切好 packed sequence 并留出可反查文档的 manifest 起，本文沿一个 step 的分布式分母、Scaling Laws 与 $$\mu\mathrm{P}$$、Dense 与 MoE 的梯度落点、学习率日程与从 AdamW 到 Muon 的分歧、FP8 硬件累加与算力账，最后落到 Loss Spike 的 2×2 重放归因和四类数值旋钮。分布式张量切分已在[《并行策略到底在切什么》](/What-Each-Parallelism-Actually-Shards/)拆过，退火数据升配与长上下文续训留给[第三篇](/LLM-Training-Pipeline-Part3-Midtraining/)。
 
-分布式切分不在这里重讲。[《并行策略到底在切什么》](/What-Each-Parallelism-Actually-Shards/)已经按张量形状拆过显存。本篇只在精度和 spike 碰到那些张量时引用它。
-
-> **范围**：文本 LLM 的自回归预训练，对照 [Llama 3](https://arxiv.org/abs/2407.21783) 405B 与 [DeepSeek-V3](https://arxiv.org/abs/2412.19437) 的公开配方，并回看 [PaLM](https://arxiv.org/abs/2204.02311)、[GLM-130B](https://arxiv.org/abs/2210.02414) 里真正写过的不稳定案例。长上下文续训留到第三篇。数字都标明出处；报告没写的超参不补。
+<!-- more -->
 
 ---
 
-## 一、一个 step 里，前向和梯度各走一遍
+## 一、一个 step 里，前向、反向和分布式分母
 
 ![一个预训练 step 的前向主流程与梯度回传](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-1.png)
 
-*图 1：一个 training step。实线是前向和权重更新，虚线是梯度——沿用系列图例里「虚线表示反馈」的含义，训练里回流的信号就是梯度。AdamW 用虚线边框，表示它常驻但不在前向计算图上。*
+*图 1：一个 training step。实线是前向和权重更新，虚线是回传梯度。AdamW 用虚线边框，表示优化器状态常驻显存，但不在前向计算图上。*
 
 ### 1.1 前向与损失
 
@@ -47,411 +45,498 @@ $$
 \mathcal{L} = -\frac{1}{\lvert\mathcal{T}\rvert}\sum_{t \in \mathcal{T}} \log \bigl[\mathrm{softmax}(z_t)\bigr]_{x_{t+1}}
 $$
 
-这里统一采用显式 causal shift 记法：位置 $$t$$ 的隐藏状态已读到 $$x_{\le t}$$，输出的 logit $$z_t$$ 预测的是下一个 token $$x_{t+1}$$（若按目标位记，也可写成 $$z_{t-1}$$ 预测 $$x_t$$；两种记法等价，但图、公式与代码必须守住同一套口径，第四篇也会沿用这一约定）。$$\mathcal{T}$$ 是 shift 之后实际参与交叉熵的位置集合——对长度为 $$S$$ 的序列，有效预测位最多只有 $$S-1$$ 个，预训练里通常是其中除 padding 与跨文档首 token 之外的全部位置；packing 时文档边界是否断开，第一篇已经要求在样本格式里定死，这里不能再临时改。PaLM 明确不用 label smoothing，loss 就是平均对数概率，外加后面会讲的 z-loss。
+全系列采用显式 causal shift 记法：位置 $$t$$ 的隐藏状态已读到 $$x_{\le t}$$，输出的 logit $$z_t$$ 预测下一个 token $$x_{t+1}$$（[第四篇](/LLM-Training-Pipeline-Part4-SFT/)的 SFT 掩码也沿用同一套坐标）。$$\mathcal{T}$$ 是 shift 之后实际参与交叉熵的位置集合——对长度为 $$S$$ 的序列，在同一窗口内做 shift 时有效预测位最多只有 $$S-1$$ 个（若管线独立提供下一 token 标签序列，则可满 $$S$$ 个目标），预训练里通常是其中除 padding 与跨文档边界之外的全部位置。PaLM 明确关闭 label smoothing，主损失就是平均负对数似然，外加后面会讲的 z-loss。
 
 ### 1.2 分母，以及多卡 DDP 里的梯度缩放
 
-这个平均的分母会直接改变第六节的诊断信号。token-mean 按 shift 后有效目标 token 数平均；sequence-mean 先在每条序列里平均，再在 batch 上平均，短序列里每个 token 的梯度更大。梯度累积时，不要对每个 micro-batch 先做 mean 再把 loss 相加，否则有效目标少的那一份会被放大。正确的写法是把各 micro-batch 的 token loss 之和累加起来，最后除以全局有效目标数。日志里的 grad norm 必须和这个归一口径记在一起，否则尖峰可能只是分母变了。
+交叉熵的分母直接决定了第六节诊断信号的基线。token-mean 按 shift 后有效目标 token 数平均；sequence-mean 先在每条序列内平均，再在 batch 上平均，短序列里每个 token 的梯度权重更大。梯度累积时如果对每个 micro-batch 先取 mean 再相加，有效目标少的那一份会被静默放大。正确的做法是把所有 micro-batch 的 token 损失之和累加起来，最后除以全局有效目标数。
 
-把梯度累积的 $$K$$ 个 micro-batch 和数据并行的 $$R$$ 个 rank 都写出来。记第 $$k$$ 个 micro-batch 在第 $$r$$ 个 rank 上 shift 后的 token 损失之和为 $$S_{k,r}$$，有效目标数为 $$n_{k,r}$$，全局有效目标总数记为 $$N = \sum_{k=1}^{K}\sum_{r=1}^{R} n_{k,r}$$。一次参数更新对应的全局损失是
+把梯度累积的 $$K$$ 个 micro-batch 和数据并行的 $$R$$ 个 rank 都写出来。记第 $$k$$ 个 micro-batch 在第 $$r$$ 个 rank 上 shift 后的 token 损失之和为 $$S_{k,r}$$，有效目标数为 $$n_{k,r}$$，全局有效目标总数为 $$N = \sum_{k=1}^{K}\sum_{r=1}^{R} n_{k,r}$$。一次参数更新对应的全局损失是
 
 $$
 \mathcal{L} = \frac{1}{N}\sum_{k=1}^{K}\sum_{r=1}^{R} S_{k,r}
 $$
 
-分子分母都要跨 rank、跨 micro-batch 求和之后再相除。落到分布式实现时，有一个极容易漏掉的因子：**PyTorch 默认的 `DistributedDataParallel`（DDP）在反向同步梯度时，会对 $$R$$ 个 rank 上的梯度取平均（即除以 $$R$$）**（见 [PyTorch DDP 文档](https://docs.pytorch.org/docs/2.9/generated/torch.nn.parallel.DistributedDataParallel.html)）。
+落到分布式实现时，有一个极容易漏掉的因子：**PyTorch 默认的 `DistributedDataParallel`（DDP）在反向同步梯度时，会对 $$R$$ 个 rank 的梯度取平均（即除以 $$R$$）**（见 [PyTorch DDP 文档](https://docs.pytorch.org/docs/2.9/generated/torch.nn.parallel.DistributedDataParallel.html)）。
 
-假设这一步已经跨 rank、跨累积步提前 `all_reduce` 出了全局有效目标数 $$N$$（只需看 `labels[:, 1:] != -100`，前向之前即可算完）。在默认 DDP 且训练框架未做额外缩放时，每个 rank 在第 $$k$$ 个累积步反向传播的标量必须是
+假设这一步已经跨 rank、跨累积步提前 `all_reduce` 出了全局有效目标数 $$N$$（只需统计 `labels[:, 1:] != -100`，前向之前即可算完；当某个 micro-batch 恰好全为 `-100`、本地 $$n_{k,r}=0$$ 时，只累加 $$0$$ 损失而不做本地除法，避免 `0/0` 产生 NaN，只要全局 $$N \gt 0$$ 即可安全回传）。在默认 DDP 且训练框架未做额外缩放时，每个 rank 在第 $$k$$ 个累积步反向传播的标量必须是
 
 $$
 \tilde{\mathcal{L}}_{k,r} = \frac{R \cdot S_{k,r}}{N}
 $$
 
-前 $$K-1$$ 个累积步可在 `model.no_sync()` 下本地累加，最后一步由 DDP 对 $$R$$ 个 rank 的梯度做平均，乘上去的 $$R$$ 与 DDP 的除以 $$R$$ 正好消掉，最终每个参数收到的梯度严格等于 $$\nabla_\theta\mathcal{L}$$。反过来，**如果所用框架或自定义通信钩子已经替你处理了 $$R$$ 或累积步数 $$K$$，就不能再重复乘或除一次**。
+前 $$K-1$$ 个累积步可在 `model.no_sync()` 下本地累加，最后一步由 DDP 对 $$R$$ 个 rank 的梯度做平均，乘上去的 $$R$$ 与 DDP 的除以 $$R$$ 正好消掉，最终每个参数收到的梯度严格等于 $$\nabla_\theta\mathcal{L}$$。反过来，如果所用框架或自定义通信钩子已经替你处理了 $$R$$ 或累积步数 $$K$$，就不能再重复乘除。
 
-最直接的验收方法不是盯打印出来的 `loss`，而是检验梯度本身：固定随机种子，构造有效目标数分别为 `12` 和 `3` 的两个分片，以单进程拼接后的全局 token-mean 梯度为基准，核对按 $$R\cdot S_{k,r}/N$$ 同步平均后与基准一致，而「各 rank 先 mean 再平均」明显偏离。下面保留核心逻辑片段；可从仓库根目录独立运行的完整脚本见 [scripts/verify_ddp_token_mean.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_ddp_token_mean.py)：
+最直接的验收方式是直接比梯度，而不是盯打印出来的 `loss`：固定随机种子，构造有效目标数分别为 `12` 和 `3` 的两个分片（并覆盖某个累积步全为 `-100` 的空分片边界），以单进程拼接后的全局 token-mean 梯度为基准，核对按 $$R\cdot S_{k,r}/N$$ 同步平均后在浮点误差内一致，而「各 rank 先 mean 再平均」明显偏离。完整验算见 [DDP 梯度验证脚本](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_ddp_token_mean.py)（支持纯 Python 标准库等价测试，也支持 `torch >= 2.1` 下的 `--real-ddp` 两进程 CPU Gloo 实测）；在仓库根目录直接运行下面这段单坐标对比即可复现差异：
 
 ```python
-# 核心归一口径（完整可运行脚本见 scripts/verify_ddp_token_mean.py，含固定种子数据初始化）
-_, N_all, g_all = grad_sum(W, X0 + X1, y0 + y1)      # 单进程拼接基准，全局有效目标 N=15
-_, n0, g0 = grad_sum(W, X0, y0)                      # rank 0: 12 个有效目标
-_, n1, g1 = grad_sum(W, X1, y1)                      # rank 1:  3 个有效目标（其余 -100）
-N, R = n0 + n1, 2
-g_ddp_ok  = ((R * g0 / N) + (R * g1 / N)) / R        # 默认 DDP 1/R 平均：与 g_all / N 一致
-g_ddp_bad = ((g0 / n0) + (g1 / n1)) / R              # 错法：各卡先 mean 再平均，短卡被放大
+from scripts.verify_ddp_token_mean import _make_dataset, _softmax_ce_grad_sum as grad_sum
+
+W, X0, y0, X1, y1 = _make_dataset()                  # rank 0: 12 个有效目标；rank 1: 3 个
+_, N, g = grad_sum(W, X0 + X1, y0 + y1)              # 单进程拼接基准，全局有效目标 N = 15
+_, n0, g0 = grad_sum(W, X0, y0)
+_, n1, g1 = grad_sum(W, X1, y1)
+a, b = g0[0][0], g1[0][0]                            # 取权重 [0][0] 坐标直接对比
+print(
+    f"{g[0][0] / N:.8f}",                            # -0.01700151（单进程全局基准）
+    f"{(2 * a / N + 2 * b / N) / 2:.8f}",            # -0.01700151（DDP 乘 R 除 N 后取平均）
+    f"{(a / n0 + b / n1) / 2:.8f}",                  # -0.02652340（各卡先 mean 再平均，已拉偏）
+)
 ```
 
-从仓库根目录执行（同时覆盖 `K=1` 单步与 `K=2` `no_sync()` 梯度累积，注意区分测试层级）：
-- **归一化等价性测试（仅需 Python ≥ 3.10 标准库，手工模拟 DDP 的 `1/R` 平均）**：`python3 scripts/verify_ddp_token_mean.py`；
-- **真实两进程 CPU Gloo DDP 实测（需 `torch >= 2.1`，无需 GPU）**：`python3 scripts/verify_ddp_token_mean.py --real-ddp`。
-
-两者在浮点误差内一致，归一口径才算过关；第一篇与第四篇都引用这一份口径。
-
-常见的错法是每个 rank、每个 micro-batch 各自先取平均，再对这些平均值取平均。算术：两个 micro-batch，一个有 4000 个有效目标，一个因为序列断尾只有 400 个，各自平均再合并，后者每个 token 的权重是前者的 10 倍。预训练里序列多数是满的，这个偏差通常很小；最后一个不满的 batch、长度分桶之后的短序列桶、以及第四篇 mask 之后的 SFT，是它变大的地方。
+如果两个 micro-batch 分别有 4,000 和 400 个有效目标，各自先平均再合并，后者每个 token 的权重就是前者的 10 倍。预训练里序列大多打满，这个偏差平时藏得深；但在最后一个不满的 batch、长度分桶后的短序列桶，以及[第四篇](/LLM-Training-Pipeline-Part4-SFT/)掩掉 prompt 之后的 SFT 里，它会立刻把梯度拉偏。
 
 ### 1.3 反向与常驻状态
 
-反向路径比前向更容易被讲丢。交叉熵对 logit 的梯度是 $$\mathrm{softmax}(z) - y$$，它先穿过 LM head，再穿过每一层的 attention 和 FFN（或 MoE 专家），最后到达 embedding。AdamW 用这份梯度更新的是优化器状态里的动量和方差，再写回权重。因此常驻显存里有三份不同的东西：计算用的低精度权重、FP32 master weight、Adam 的两个矩。图 1 里 AdamW 用虚线框，是因为它不在前向计算图上，但每一步都在。
+单个未归约交叉熵对 logit 的导数是 $$\mathrm{softmax}(z) - y$$；套上全局平均分母 $$N$$ 后，每个有效预测位传回 $$(\mathrm{softmax}(z) - y)/N$$，被忽略的位置为 $$0$$。这份梯度先穿过 LM head，再穿过每一层的 attention 和 FFN（或 MoE 专家），最后到达 embedding。AdamW 用这份梯度更新优化器状态里的动量和方差，再写回权重。因此常驻显存里有三份不同的东西：计算用的低精度权重、FP32 master weight，以及优化器状态（默认 FP32，DeepSeek-V3 等配方会压到 BF16）。
 
-Activation checkpointing 不改变这个箭头的方向，只把「保存下来的激活」换成「反向时重算」。它省的是激活显存，不省参数，也不省 logits。logits 为什么会单独把卡打满，仍然是上一篇并行文章的问题。
+Activation checkpointing 不改变梯度回传的方向，只把「前向保存下来的激活」换成「反向时重算」。它省的是层间激活显存，不省参数，也不省 `[B, S, V]` 的 logits 工作区——我们在[《512K 上下文的全参 SFT》](/512K-Long-Context-SFT-Postmortem/)里测过，开启整层重算能把驻留激活压掉 95% 以上，但也会把总计算量从 $$3F$$ 推到 $$4F$$，把硬件 MFU 的理论上限直接锁在 75%。
 
-### 1.4 指纹与日志
+### 1.4 必须和 loss 绑在一起记的七个字段
 
-这张图还故意没画 batch 指纹。指纹不参与梯度，但 spike 发生时，没有它你就无法把一次跳变指回第一篇的 manifest。日志里至少要能对上：step、loss、全局 grad norm、embedding 的 grad norm、attention logit 的最大值、输出 $$\log Z$$、以及这个 batch 的数据 ID。
+图 1 没有画 batch 指纹。它不参与梯度，但 spike 发生时，没有它就无法把一次跳变指回[第一篇](/LLM-Training-Pipeline-Part1-Overview-and-Data-Engineering/)的 manifest。日志里至少要把下面七项绑在同一个 step 下：
+
+<div style="overflow-x:auto" markdown="1">
 
 | 字段 | 记什么 | 第六节哪一步用它 |
 |---|---|---|
-| `step`、`loss` | 更新步数；按 1.2 节口径归一的损失 | 判断是否自行恢复 |
-| `n_valid_tokens` | 这一步的全局有效 token 数 | 排除「只是分母变了」 |
-| `global_grad_norm` | 裁剪之前的全局梯度范数 | 领先信号；裁剪之后的值看不出尖峰 |
-| `emb_grad_norm` | embedding 参数的梯度范数 | 指向 embedding 的那一格 |
-| `max_attn_logit` | 各层注意力分数的最大值 | 指向 attention 的那一格 |
-| `output_log_z` | 输出 logits 的 logsumexp 均值 | 指向 LM head 的那一格 |
-| `batch_digest` | 这一步消费的 shard、偏移和文档 ID 的摘要 | 重放同一批数据；指回 manifest |
+| `step`、`loss` | 更新步数；按 1.2 节口径归一的损失 | 判断跳变是否自行恢复 |
+| `n_valid_tokens` | 这一步的全局有效目标 token 数 | 排除「只是分母变了」 |
+| `global_grad_norm` | 裁剪**之前**的全局梯度范数 | 领先信号；裁剪后的值会把尖峰压平 |
+| `emb_grad_norm` | embedding 参数的梯度范数 | 定位 embedding 梯度爆发 |
+| `max_attn_logit` | 各层注意力分数的最大值 | 定位 attention logit 失控 |
+| `output_log_z` | 输出 logits 的 logsumexp 均值 | 定位 LM head 尺度漂移 |
+| `batch_digest` | 本步消费的 shard、偏移与文档 ID 摘要 | 精确重放同一批数据，指回 manifest |
 
-`global_grad_norm` 记裁剪之前的值。裁剪之后的范数被上界压平，真正的尖峰在日志里消失了。`batch_digest` 存摘要即可，完整的文档 ID 列表由第一篇的 manifest 按 step 反查。
+</div>
+
+`global_grad_norm` 必须记在裁剪之前——裁剪后的范数被硬截在上界上，真正的尖峰会在监控面板里彻底消失。
 
 ---
 
-## 二、Scaling Laws 决定的是搭配，不是一个魔法比例
+## 二、Scaling Laws 决定的是搭配，不是魔法比例
 
 ![同一笔训练算力下的 compute-optimal 与 inference-optimal](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-2.png)
 
-*图 2：左图的橙点是固定 FLOPs 下 loss 曲线的最低点。右图的绿点故意离开最低点，换更小的模型和更多 token。曲线是示意图。*
+*图 2：左图橙点是固定 FLOPs 下验证 loss 的最低点；右图绿点故意离开最低点，用更多 token 换更小尺寸以压低线上推理成本。曲线为示意图。*
 
 ### 2.1 一笔预算，两种花法
 
-训练一个 dense Transformer 的算力可以近似成
+训练一个稠密 Transformer 的计算量可近似为
 
 $$
 C \approx 6ND
 $$
 
-其中 $$N$$ 是参数量，$$D$$ 是训练 token 数：前向每个参数每个 token 大约 2 次浮点运算，反向大约是前向的两倍。这个近似不含注意力里随序列长度增长的那一项，序列不太长时可以忽略，第三篇的长上下文阶段不能。拿 Llama 3 405B 验一遍，算术：$$6\times 405\times 10^{9}\times 15.6\times 10^{12}$$ 约为 $$3.8\times 10^{25}$$，和报告给的训练预算对得上。
+其中 $$N$$ 是参数量，$$D$$ 是训练 token 数：前向每个参数每个 token 约 2 次浮点运算，反向约 4 次。这个近似不含注意力中随序列长度平方增长的 $$S^2$$ 项，在 4K–8K 短序列下误差很小，推到 128K 以上就不能忽略。拿 Llama 3 405B 验一遍：$$6 \times 405\times 10^{9} \times 15.6\times 10^{12} \approx 3.79\times 10^{25}$$ FLOPs，和报告给出的 $$3.8\times 10^{25}$$ 吻合。
 
-预算 $$C$$ 固定时，$$N$$ 和 $$D$$ 此消彼长。Scaling law 回答的是这条曲线上哪一点的 loss 最低。
+[Kaplan 等（2020）](https://arxiv.org/abs/2001.08361)的拟合让参数量比数据量涨得更快；[Chinchilla（2022）](https://arxiv.org/abs/2203.15556)在等算力下重新扫描，得到参数和 token 大致同比缩放，常用的记忆点是约 **20 token/参数**。但这只是他们的数据、tokenizer 和训练日程下的最低点，不是物理常数。到 2025–2026 年，公开前沿预训练的语料规模已经推到三十万亿 token 量级：[Qwen3](https://arxiv.org/abs/2505.09388) 预训练用了约 **36T** token，[DeepSeek-V4](https://arxiv.org/abs/2606.19348) 的 V4-Flash 和 V4-Pro 分别训了 **32T** 和 **33T** token（MoE 的总参数与激活参数不能直接套在稠密 Chinchilla 轴上，见 2.3 节）。数据洗得越干净、线上服务调用量越大，预算分配就越倾向于“更多 token”。
 
-[Kaplan 等（2020）](https://arxiv.org/abs/2001.08361)在当时的拟合里让参数量比数据量涨得更快。[Chinchilla](https://arxiv.org/abs/2203.15556)在同一笔计算预算上扫模型大小，得到的是参数和 token 大致同比缩放，常用的记忆点是约 20 token/参数。这是他们的数据、tokenizer 和拟合下的最低点，不是物理常数。数据变干净、重复策略变了，最低点会移动。
+### 2.2 Llama 3 的 isoFLOP，以及推理账本的带宽前提
 
-### 2.2 Llama 3 的 isoFLOP
+Llama 3 团队没有直接套 20 token/参数，而是在 $$6\times 10^{18}$$ 到 $$10^{22}$$ FLOPs 之间做 isoFLOP：每个预算训若干尺寸，用二次曲线找验证 loss 最低点，再拟合最优 token 数随预算的幂律。拟合出的指数约为 **0.53**（正好 0.5 才是严格同比缩放）。把这条线外推三个多数量级到 $$3.8\times 10^{25}$$ FLOPs，建议配置是约 402B 参数配 16.55T token，最终落地为 405B 与 15.6T（约 38.5 token/参数）。
 
-Llama 3 没有直接套 20 这个数。他们在 $$6\times 10^{18}$$ 到 $$10^{22}$$ FLOPs 上做 isoFLOP：每个预算训练若干尺寸，用二次曲线找 loss 最低的那一档，再拟合「最优 token 数随预算怎么涨」。拟合出来的是一条幂律，最优 token 数大约按预算的 0.53 次方增长；指数若正好是 0.5，就是 Chinchilla 的「参数和 token 同比缩放」。把这条线外推到 $$3.8\times 10^{25}$$ FLOPs，得到的建议是约 402B 参数配约 16.55T token，最后落地的是 405B 和 15.6T。
+那次实验里有两个常被讲丢的结论：
 
-这里的外推跨了三个多数量级：拟合用的最大预算是 $$10^{22}$$，旗舰的预算是它的三千多倍。两个对他们有用、也容易被讲丢的结论是：
-
-1. 预算越大，最低点附近越平。旗舰尺寸对「参数和 token 对调一小截」不敏感，所以他们最终选了 405B，对应训练预算 $$3.8\times 10^{25}$$ FLOPs、15.6T token。报告把这个尺寸称为**在他们自己的 scaling law 下近似 compute-optimal**。
-2. 8B 和 70B 被故意训过这个最低点。同样的推理预算下，更小的模型多吃 token，部署更便宜。这不是「没按 scaling law」，而是目标从「这笔训练 FLOPs 的最低 loss」换成了「上线之后每个 token 的成本」。
-
-第二条换的那个目标可以写成一笔账。模型上线后，每生成或处理一个 token 的前向大约是 $$2N$$ 次浮点运算。设整个服务周期一共处理 $$D_{\mathrm{inf}}$$ 个 token，总算力是
+1. **预算越大，最低点附近越平。** 旗舰尺寸对小幅对调 $$N$$ 和 $$D$$ 不敏感，所以 405B 落在“在自身 scaling law 下近似 compute-optimal”的宽谷里。
+2. **8B 和 70B 是故意训过最低点的。** 如果把整个生命周期内线上服务的总 token 量记为 $$D_{\mathrm{inf}}$$，仅按算力粗算，每生成或处理一个 token 约需 $$2N$$ FLOPs，全周期算力账是
 
 $$
 C_{\mathrm{total}} \approx 6ND + 2ND_{\mathrm{inf}}
 $$
 
-前一项付一次，后一项随用量涨。$$D_{\mathrm{inf}}$$ 超过 $$3D$$ 之后，推理就成了大头。这时把 $$N$$ 减半、把 $$D$$ 加倍，训练预算不变，推理的开销减半，代价是离开 isoFLOP 的最低点、loss 略高一点。最低点附近越平，这笔交换越划算。[Sardana 等](https://arxiv.org/abs/2401.00448) 把推理用量放进目标之后重新推了这条最优线，结论是用量越大，越应该选更小的模型、训更多的 token。8B 和 70B 的选择是这条线上的点。
+一旦 $$D_{\mathrm{inf}} \gt 3D$$，推理开销就会压过训练（[Sardana 等，2024](https://arxiv.org/abs/2401.00448)）。更现实的账其实比 $$2ND_{\mathrm{inf}}$$ 还要偏向小模型：**线上自回归 decode 往往受 HBM 显存带宽而非算力限制**——每吐一个 token，显卡都要把整份模型权重和不断拉长的 KV Cache 从显存搬一遍。随着长上下文和长思维链成为常态，缩小 $$N$$（以及用 GQA / MLA 压缩 KV Cache）省下来的不仅是 FLOPs，更是直接决定延迟与并发上限的显存容量和带宽。
 
-### 2.3 这些拟合里的「参数量」
+### 2.3 坐标轴里的“参数量”与两步外推
 
-按 Chinchilla 的 20 token/参数，405B 配 15.6T（约 38 token/参数）会显得 token 偏多。和 Llama 3 自己的结论放在一起并不矛盾：最低点跟数据和拟合走，不跟 2022 年的一个比值走。这些拟合里的「参数量」默认是每个 token 都参与更新的 dense 参数。MoE 的总参数和激活参数是两笔账：DeepSeek-V3 的 671B 不能直接拿去和 Chinchilla 的 20 token/参数比，训练算力更接近每个 token 激活的约 37B。把哪一个数放进拟合，必须写在坐标轴上。
+上述拟合里的 $$N$$ 默认是每个 token 都参与计算的稠密参数。MoE 的总参数和激活参数必须拆开记账：DeepSeek-V3 总参数 671B、每 token 激活约 37B；[Kimi K3](https://arxiv.org/abs/2607.24653) 总参数 2.8T、每 token 激活约 104B。拿总参数直接套稠密 Chinchilla 轴没有意义，训练计算量跟的是激活参数，而显存容量和通信瓶颈跟的是总参数与专家切分。
 
-### 2.4 从 loss 到 benchmark，要两步
+另外，Scaling Law 直接拟合的是验证 loss，不是离散的 benchmark 准确率。拿一道两项概率归一的二选题来说，正确选项概率从 0.26 升到 0.49，准确率纹丝不动，越过 0.50 才突然跳一格；换成四选一，只要正确选项的分数排第一，哪怕概率不到 0.5，模型也能答对。Llama 3 因此拆成两步：先在 compute-optimal 模型群上，把下游任务正确答案的负对数似然与 $$\log(\mathrm{FLOPs})$$ 做线性外推；再把负对数似然经一条 sigmoid 映射到准确率，拟合 sigmoid 时还并入了算力更高的 Llama 2 以补齐曲线上升段。这套两步法能跨四个数量级帮团队选模型尺寸，但不能代替[第一篇](/LLM-Training-Pipeline-Part1-Overview-and-Data-Engineering/)里的受控数据消融。
 
-Scaling law 直接预测的是验证 loss，不是 benchmark。准确率是离散的：一道选择题，模型给正确选项的概率从 0.26 升到 0.49，只要还没超过别的选项，准确率一点不动；再升一点越过去，准确率跳一格。小模型大多落在接近随机的那一段，拿它们的准确率直接外推，拟合的是一段平地。
+### 2.4 跨尺度超参迁移（$$\mu\mathrm{P}$$）能帮什么，不能保证什么
 
-Llama 3 因此分两步。第一步用 compute-optimal 的那批模型，把下游任务上正确答案的负对数似然和训练 FLOPs 关联起来，报告里这是一个线性关系，横轴是对数的 FLOPs。第二步把负对数似然映射成准确率，用的是一条 sigmoid；拟合这条 sigmoid 时除了做 scaling law 的那批模型，还加上了训练算力更高的 Llama 2，因为小模型覆盖不到曲线上升的那一段。
+尺寸定下来之后，下一个立刻卡住工程的问题是：你不可能在 405B 或 671B 上网格搜索学习率。**[$$\mu\mathrm{P}$$（Maximal Update Parametrization，Yang 等，2022）](https://arxiv.org/abs/2203.03466)** 提供了一条理论自洽的解法：随着隐藏宽度 $$d$$ 放大，按特定幂次缩放初始化方差与逐层学习率（例如在 Adam 类优化器下，隐藏层矩阵的学习率随 $$1/d$$ 缩小、输入层与输出层分别按不同规则缩放），使得各层激活更新量在宽度趋于无穷时保持 $$O(1)$$，从而把小代理模型上扫出的最优学习率直接迁移到大宽度模型上。
 
-这套外推跨了大约四个数量级，在 ARC-Challenge 上只是略低估了旗舰模型。它能用来选尺寸和数据配比，不能代替第一篇那种受控的数据消融。
+但工程上不要把 $$\mu\mathrm{P}$$ 当成唯一共识。[Everett 等（2024）](https://arxiv.org/abs/2407.05872) 在系统对照多种参数化与优化器后发现，标准参数化（Standard Parameterization）只要配上恰当的逐层学习率缩放，同样能实现跨宽度超参迁移，在多组实验里表现并不输给 $$\mu\mathrm{P}$$。从公开报告看，Llama 3、DeepSeek-V3/V4、Qwen3、Kimi K2/K3 都没有声明在旗舰预训练中采用完整的 $$\mu\mathrm{P}$$，多数团队仍在结合代理模型小规模扫描、经验缩放律，以及下一节会提到的优化器更新幅度重缩放来定学习率。
 
 ---
 
-## 三、架构里，真正改训练的是「梯度落到谁身上」
+## 三、架构里，真正改训练的是“梯度落到谁身上”
 
-预训练的主干在 Llama 3 和 DeepSeek-V3 这一代很接近：Pre-Norm、RMSNorm、RoPE、SwiGLU、注意力分数除以 $$\sqrt{d}$$。注意力后来又分开了，第三篇只处理其中和序列长度有关的部分。这些选择影响稳定性，但它们不改变「每个 token 更新整块 FFN」这件事。Dense 和 MoE 改变的是这件事。
+现代大语言模型的主干高度趋同：Pre-Norm、RMSNorm、RoPE、SwiGLU、注意力分数除以 $$\sqrt{d}$$。但纯 Pre-Norm 在堆到几十上百层后有一个隐蔽代价——每层残差支路直接相加，深层激活方差会随层数不断膨胀，反过来压缩后续层相对主干的更新比例。工程上常见的应对有两类：一是初始化阶段把每个块的输出投影按 $$1/\sqrt{2L}$$ 缩小；二是直接改归一化位置，例如 [Gemma 2](https://arxiv.org/abs/2408.00118) 在注意力与 FFN 的输入前和输出后各放一层 RMSNorm（常称 Peri-LN），[OLMo 2](https://arxiv.org/abs/2501.00656) 则采用 Post-Norm 变体与 QK-Norm，把每层注入残差流的幅值硬锁在可控范围内。
+
+这些改动都在管数值尺度，但它们没有改变「每个 token 更新整块 FFN」这件事。真正改变梯度流向的，是 Dense 到 MoE 的切换。
 
 ![Dense 与 MoE 的梯度落点](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-4.png)
 
-*图 3：Dense 的 MLP 参数每个 token 都会看到梯度。MoE 只有被路由命中的专家收到该 token 的梯度；共享专家不走 Router，每个 token 都经过。谁收到梯度写在节点文字里，颜色仍按系列图例使用。*
+*图 3：Dense 的 MLP 参数每个 token 都会看到梯度。MoE 只有被路由命中的专家收到该 token 的梯度；共享专家不走 Router，每个 token 都经过。*
 
-### 3.1 DeepSeek-V3 的配置
+### 3.1 DeepSeek-V3 的 MoE 配置
 
-DeepSeek-V3 的配置可以当作一张具体的对照，而不是「MoE 大概长这样」：61 层、隐藏维度 7168；**前三层仍是普通 FFN**，其余层是 MoE；每层 1 个共享专家 + 256 个路由专家，每个 token 激活 8 个路由专家，并且最多被送到 4 个节点。总参数 671B，每个 token 激活约 37B。算力和激活显存跟的是 37B，通信和专家并行跟的是 256 路路由。
+拿 [DeepSeek-V3](https://arxiv.org/abs/2412.19437) 当具体参照：61 层、隐藏维度 7168；**前三层仍是稠密 FFN**，其余 58 层为 MoE；每层 1 个共享专家 + 256 个路由专家，每个 token 激活 8 个路由专家。总参数 671B，每 token 激活约 37B。算力和激活显存跟 37B 走，显存容量与专家并行通信跟 256 路路由走。
 
-Switch 和 GShard 用 capacity factor 把超出专家容量的 token 丢掉。DeepSeek-V3 的报告里没有这个因子，也没有 token dropping：每个 token 仍然走完 top-8，再加共享专家。最多 4 个节点是路由约束，用来限制跨节点通信，不是把算不完的 token 从 loss 里拿掉。
+早期 Switch / GShard 用 capacity factor 把超出容量的 token 直接丢掉；DeepSeek-V3 没有 capacity factor，也不做 token dropping，每个 token 都走完 top-8 路由专家和共享专家。为了在训练部署中把跨机 InfiniBand 通信压在最多 $$M=4$$ 个节点内，它引入了分组受限的 **node-limited routing**：把 256 个路由专家分成 8 组（每组 32 个；训练部署按节点映射分组，推理部署中的逻辑组则不必一一对应物理节点），每个 token 只在得分最高的最多 4 个组内挑 top-8。这是一道通信边界，不是丢弃 token。
 
-### 3.2 路由：谁被选中，谁收到梯度
+### 3.2 路由、无辅助损失均衡与 2026 年的演进
 
-把一个 MoE 层写出来。输入 $$u_t$$ 是第 $$t$$ 个 token 进入这一层 FFN 之前的表示，$$e_i$$ 是第 $$i$$ 个路由专家的中心向量。亲和分是
+写成一个 MoE 层：输入 $$u_t$$ 是第 $$t$$ 个 token 进入该层 FFN 之前的表示，$$e_i$$ 是第 $$i$$ 个路由专家的中心向量。路由与门控按[官方 `Gate.forward` 实现](https://github.com/deepseek-ai/DeepSeek-V3/blob/main/inference/model.py#L540-L556)分三步走完：
 
-$$
-s_{i,t} = \mathrm{Sigmoid}\big(u_t^{\top} e_i\big)
-$$
-
-选出亲和分最高的 $$K_r$$ 个专家，没被选中的门控值置零，选中的在它们之间归一化成 $$g_{i,t}$$。这一层的输出是输入、全部共享专家、和被选中的路由专家三部分之和：
+1. 先算并保存原始亲和分 $$s_{i,t} = \mathrm{Sigmoid}\big(u_t^{\top} e_i\big)$$。
+2. **选人看 $$s_{i,t} + b_i$$**：给每个路由专家加上不进计算图的偏置 $$b_i$$，每组按 $$s_{i,t} + b_i$$ 的组内前两名之和打分并选出前 4 组，把这 4 组的候选专家合并后再按 $$s_{i,t} + b_i$$ 选出 $$K_r = 8$$ 个专家。
+3. **算权重回到原始 $$s_{i,t}$$**：仅对选出的这 8 个专家取原始 $$s_{i,t}$$，在彼此之间归一化后再乘 `routed_scaling_factor = 2.5`（见 [DeepSeek-V3 `config.json`](https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/main/config.json)）得到门控值 $$g_{i,t}$$，未选中的专家 $$g_{i,t} = 0$$。该层输出为：
 
 $$
 h_t = u_t + \sum_{i=1}^{N_s}\mathrm{FFN}^{(s)}_i(u_t) + \sum_{i=1}^{N_r} g_{i,t}\,\mathrm{FFN}^{(r)}_i(u_t)
 $$
 
-V3 取 $$N_s=1$$、$$N_r=256$$、$$K_r=8$$。亲和分用的是 sigmoid 而不是在全部专家上做 softmax，归一化只发生在被选中的专家之间。
+梯度落点需要把**专家 FFN 权重**和**路由器中心 $$e_i$$**分开看：对这一个 token，$$g_{i,t}=0$$ 的未选中专家 FFN 不会收到主损失梯度，而被选中的 8 个专家既更新 $$\mathrm{FFN}^{(r)}_i$$ 参数，也经由 $$g_{i,t}$$ 把梯度传回对应的 $$e_i$$。未选中的中心 $$e_i$$ 虽然在序列级均衡项（按全体 $$s_{i,t}$$ 归一化）、优化器动量、权重衰减和偏置调整下不会字面意义上“永久不动”，但 Top-k 离散选择本身不传梯度，一旦缺少有效均衡，冷门专家长期吃不到主损失 FFN 梯度，热门专家越训越强、冷门专家越落越远。
 
-梯度的落点从这两个式子直接读出来。$$g_{i,t}$$ 为零的专家，这个 token 对它没有梯度：图 3 里「未选中」的那一格。被选中的专家收到两路梯度，一路经过 $$\mathrm{FFN}^{(r)}_i$$ 的参数，一路经过门控值回到 $$e_i$$。Top-k 的选择本身是离散的，不传梯度：一个专家这一步没被选中，它的中心向量就不会因为这个 token 而移动。专家之间的负载一旦不均，没有外力时不会自己纠正，被选得多的专家学得多、更容易再被选中。
+传统做法是在主损失上叠一条强负载均衡辅助损失，但它会和语言模型损失直接抢梯度。DeepSeek-V3 把 batch 级均衡移出梯度图：
 
-负载均衡是第二个目标，会和语言模型损失抢梯度。辅助损失太大，专家利用更匀，但语言建模变差。DeepSeek-V3 的做法是把均衡移出 loss 的主项：
-
-- 每个专家有一个 bias $$b_{i}$$。**Top-k 看的是亲和分加 bias，乘进专家输出的门控值仍用原来的亲和分。** 也就是选人时比较的是 $$s_{i,t}+b_i$$，算 $$g_{i,t}$$ 时用的还是 $$s_{i,t}$$。bias 不进计算图，每个 step 结束时统计这一步每个专家的负载，过载的把 bias 减去 $$\gamma$$，欠载的加上 $$\gamma$$。前 14.3T token $$\gamma=0.001$$，最后 500B 设为 0。
-- 仍保留一条很弱的序列级均衡损失，系数 $$\alpha=10^{-4}$$，用来避免单条序列走向极端，而不是用来把 batch 级均衡做满。
-
-bias 这条路的要点是它不产生梯度。辅助损失是通过梯度去改专家的中心向量和上游的表示，语言模型损失也在改同一批参数，两者直接相争。bias 只在 Top-k 的比较里加一个偏移，改的是「这一步谁被选中」，不向任何参数回传。均衡和语言建模因此走的是两条互不相交的路。
+- 偏置 $$b_i$$ 不参与反向传播，每步结束后按专家实际负载更新：过载减 $$\gamma$$，欠载加 $$\gamma$$（前 14.3T token $$\gamma=0.001$$，最后 500B 设为 0），只改“谁被选中”，不改乘进专家输出的门控权重。
+- 只额外保留一条极弱的序列级均衡损失（$$\alpha = 10^{-4}$$，报告式 17–20），防止单条序列塌缩到少数专家，不负责拉满全 batch 均衡。
 
 ![DeepSeek-V3 的 MoE 路由：选人看 s+b，门控只用 s](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-7.png)
 
-*图 4：DeepSeek-V3 的一个 MoE 层。实线是前向；bias 那条虚线不是梯度，它在优化器之外按每步负载更新，只进 Top-k 的比较，不乘进输出。共享专家不走 Router。*
+*图 4：DeepSeek-V3 的一个 MoE 层。实线是前向数据流与路由选择；bias 那条虚线不是梯度，它在优化器之外按每步负载更新，只进分组 Top-8 比较，门控权重仍取原始亲和分 $$s$$。*
 
-他们在小模型上比过三种做法。1B 规模的验证 loss 是：序列级辅助损失 2.258，无辅助损失的 bias 方法 2.253，batch 级辅助损失也是 2.253。3B 上同样是序列级更差，另外两种打平。所以「去掉辅助损失」本身不是魔法；**把均衡从「每条序列上都强行均匀」改成「batch 上均匀，或用 bias 在优化器之外调节」**，才是那次实验里 loss 下降的来源。
+DeepSeek-V3 在小模型上对比过三种方案：1B 规模验证 loss 上，序列级辅助损失是 2.258，无辅助损失 bias 是 2.253，batch 级辅助损失同样是 2.253；3B 规模结论一致。真正带来 loss 下降的，不是「去掉辅助损失」的字面技巧，而是把「每条序列内部都强行均匀」松绑成了「batch 级均匀，或用不传梯度的 bias 在优化器外调节」。
 
-### 3.3 MTP：多一条损失
+围绕路由稳定与均衡，还有两条值得区分的路线：
 
-还有一个容易被当成架构花活、其实是训练目标的改动：Multi-Token Prediction。除了下一个 token，模型再用一层额外的 Transformer block 预测再下一个 token。
+- **[ST-MoE](https://arxiv.org/abs/2202.08906) 的 Router z-loss（式 5）**：逐 token 对全体专家的路由 logits 求 logsumexp、平方后再跨 token 平均——令 `z` 为 FP32 路由 logits，先算 `v = torch.logsumexp(z, -1)`，再算 `v.square().mean()`，用来抑制路由 logits 整体漂移与数值溢出（注意不是对每个 logit 单独平方）。它和第六节 PaLM 的输出层 z-loss 数学形式相同、作用位置不同：一个压路由打分，一个压词表 LM head。
+- **[Kimi K3 §2.3](https://arxiv.org/abs/2607.24653) 的 Quantile Balancing**：在 896 路选 16 路的极高稀疏度下，继续沿用固定步长 $$\gamma$$ 逐拍微调偏置对超参更敏感；K3 改为根据路由分数的分位数结合线性松弛直接推出各专家偏置，同样不向主干注入辅助梯度。
 
-结构上它是串在主干后面的。第 $$k$$ 个 MTP 模块拿两样东西：上一级在位置 $$i$$ 的表示，和位置 $$i+k$$ 上那个真实 token 的 embedding。两者各过一次 RMSNorm，拼起来，经一个投影矩阵压回隐藏维度，再过这个模块自己的一层 Transformer block，最后用主模型的输出头预测位置 $$i+k+1$$ 的 token。Embedding 和输出头都和主模型共享，模块自己的参数只有那个投影和那一层 block。总的 MTP 损失是各级交叉熵的平均乘以权重：
+### 3.3 MTP：多一条顺序损失
+
+另一个常被当成架构花活、实质是改训练目标的设计，是 DeepSeek-V3 的 Multi-Token Prediction（MTP）。它在主干之后串接 $$D$$ 级轻量模块（V3 取 $$D=1$$）：第 $$k$$ 级拿上一级位置 $$i$$ 的隐藏表示，和位置 $$i+k$$ 的真实 token embedding，各自过 RMSNorm 后拼接、投影回隐藏维度，再过该模块独有的一层 Transformer block，最后**复用主模型的输出头**预测位置 $$i+k+1$$ 的 token。总 MTP 损失为
 
 $$
 \mathcal{L}_{\mathrm{MTP}} = \frac{\lambda}{D}\sum_{k=1}^{D}\mathcal{L}^{k}_{\mathrm{MTP}}
 $$
 
-它和 [Gloeckle 等](https://arxiv.org/abs/2404.19737) 的多 token 预测不是一种结构。后者在共享主干上并行接几个独立的输出头，各自预测未来的第 1、2、3 个 token，头与头之间互不相见。V3 是顺序预测：预测再下一个 token 时，条件里有前一个真实 token 的 embedding，每一级都保持完整的因果链。
+它和 [Gloeckle 等（2024）](https://arxiv.org/abs/2404.19737) 的并行多头不同：后者在共享主干上并行接出多个独立输出头各自预测未来第 1、2、3 个 token，头之间互不可见；V3 把前一个真实 token 的 embedding 喂进下一级，每一级都守住完整的因果链。
 
 ![DeepSeek-V3 的 Multi-Token Prediction 模块](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-8.png)
 
-*图 5：MTP 模块串在主干之后，和主模型共享 embedding 与输出头。它的输入是上一级的表示和下一个真实 token 的 embedding。虚线框表示推理时可以丢掉这一层。*
+*图 5：MTP 模块串在主干之后，与主模型共享 embedding 和输出头。输入包含上一级表示与下一个真实 token 的 embedding；虚线框表示推理时可丢弃或留作推测解码。*
 
-深度 $$D=1$$，损失权重 $$\lambda$$ 在前 10T token 为 0.3，之后为 0.1。推理时可以丢掉这层，主模型独立工作；也可以留着做推测解码。报告给出的接受率大约 85%–90%，解码吞吐约 1.8 倍。训练侧该记住的是：主 loss 不再是唯一的梯度来源，调 $$\lambda$$ 就是在调「未来 token」占更新的比例。
-
-注意力的 $$1/\sqrt{d}$$ 留到第六节。它是尺度问题，不是 MoE 问题。并行怎么把专家和序列切开，回到并行那篇文章。
+V3 设 $$\lambda$$ 在前 10T token 为 0.3、之后降为 0.1。推理时可以丢掉这层，也可以留着做推测解码（报告给出第二 token 接受率约 85%–90%，解码吞吐约 1.8 倍）。对预训练而言，它的核心含义是主交叉熵不再是唯一梯度来源，$$\lambda$$ 直接控制着“提前规划下一个 token 之后的表征”在更新里的比重。
 
 ---
 
-## 四、学习率日程：衰减一开始，数据实验的含义就变了
+## 四、学习率日程与优化器：从 AdamW 到 Muon 的分歧
 
 ![Llama 3 与 DeepSeek-V3 的学习率日程](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-3.png)
 
-*图 6：两条曲线都是示意，标注的 step、token 和学习率来自各自的技术报告。*
+*图 6：两条公开日程示意，标注的 step、token 数与学习率均来自对应技术报告。*
 
-### 4.1 两条日程
+### 4.1 余弦、WSD 平台，以及两者尚未终结的分歧
 
-Llama 3 405B 用的是经典形状：AdamW，峰值学习率 $$8\times 10^{-5}$$，线性 warmup 8,000 step，然后余弦衰减，在 1,200,000 step 上收到 $$8\times 10^{-7}$$。Batch 先小后大，理由写的是前期稳定、后期效率：最初 4M token、序列长度 4096；在 252M token 之后把这些值加倍；在 2.87T token 之后 batch 再加倍到 16M。报告的措辞在中间档容易读成「8M 条序列」，那会意味着一步大约 650 亿 token，和后文 16M 的训练配置对不上。这里按「token 数和序列长度一起加倍」理解：中间档是 8M token、序列 8192。序列一加倍，activation 和 logits 的形状一起变，这不是把学习率画成余弦就能解释的。
+Llama 3 405B 走的是经典长余弦：AdamW，峰值学习率 $$8\times 10^{-5}$$，线性 warmup 8,000 step，随后用 1,200,000 step 余弦收到 $$8\times 10^{-7}$$。Batch 与序列长度分三段爬坡：起跑 4M token、序列 4096；252M token 后加倍到 8M token、序列 8192；2.87T token 后 batch 再加倍到 16M token。
 
-DeepSeek-V3 更接近 [MiniCPM](https://arxiv.org/abs/2404.06395) 推广的 warmup–stable–decay，但衰减段不是一次收完。AdamW 的 $$\beta_{1}=0.9$$、$$\beta_{2}=0.95$$、weight decay 0.1，梯度裁剪 1.0。学习率 2,000 step 升到 $$2.2\times 10^{-4}$$，**保持到 10T token**，再用 4.3T token 的余弦降到 $$2.2\times 10^{-5}$$，最后 500B 里先用这个学习率走 333B，再用 $$7.3\times 10^{-6}$$ 走 167B。序列长度预训练阶段固定 4K。Batch 在前 469B token 里从 3072 条序列增到 15360 条，大约是 $$1.3\times 10^{7}$$ 到 $$6.3\times 10^{7}$$ token/step，之后保持 15360。
+DeepSeek-V3 走的是 [MiniCPM](https://arxiv.org/abs/2404.06395) 推广的 **WSD（Warmup–Stable–Decay）** 路线，但末段衰减分了两级：AdamW（$$\beta_1=0.9$$、$$\beta_2=0.95$$、weight decay 0.1、梯度裁剪 1.0），2,000 step warmup 到 $$2.2\times 10^{-4}$$，**在常数平台稳走到 10T token**，随后用 4.3T token 余弦降到 $$2.2\times 10^{-5}$$，最后 500B 先以该学习率走 333B、再以 $$7.3\times 10^{-6}$$ 走 167B。预训练序列长度固定 4K，batch 在前 469B token 内从 3,072 条序列爬到 15,360 条（约 $$1.3\times 10^{7}$$ 到 $$6.3\times 10^{7}$$ token/step）。
 
-### 4.2 平台的含义
+常数平台最大的工程价值是**推迟“承诺总 token 数”的时刻**：衰减开始之前，可以随时从平台分支出不同数据配方做退火实验，或者继续往后加训。一旦学习率开始往下掉，loss 的陡降里就混进了退火本身的红利——这也是[第三篇](/LLM-Training-Pipeline-Part3-Midtraining/)反复强调的归因前提：不固定 token 数、初始化与衰减曲线，就不能把退火期的涨点全算到高质量数据头上。
 
-常数平台的工程含义是：还没承诺衰减之前，可以按同一学习率继续加 token，再决定何时进入 decay。衰减一旦开始，loss 的下降里就混进了学习率本身。第三篇会把高质量数据的升配放在这个窗口附近讨论；这里先记住实验约束——**不固定 token 数、日程和初始化，就不能把退火期的涨点归因于「低学习率更容易记住好数据」。**
+关于衰减曲线的形状，[Hägele 等（2024）](https://arxiv.org/abs/2405.18392) 指出 WSD 配合 `1 - sqrt` 冷却曲线在多组设定下优于线性衰减，并可追平甚至超过余弦。但不要把“WSD 全面取代余弦”当成定论：**[Kimi K3 §3.2–3.3](https://arxiv.org/abs/2607.24653)** 给出了直接反例——他们指出 WSD 与余弦在同预算下的最优峰值学习率和 batch size 差异很大；在固定最低学习率、各自独立调参后，**余弦在同等算力预算下的最终 loss 始终低于 WSD**，因此 K3 仍把 1% warmup + 余弦衰减（weight decay 0.1）选作默认预训练日程。工程灵活性与极限收敛效率之间，各家仍在做不同取舍。
 
-### 4.3 batch 为什么先小后大
+### 4.2 batch 为什么先小后大
 
-两家的 batch 都在训练早期爬坡：Llama 3 从 4M token 到 16M，V3 从 3072 条序列到 15360 条。Llama 3 给的理由是一句话：小 batch 在早期提高稳定性，大 batch 在后期提高效率。V3 没有写理由。
+Llama 3 从 4M 爬到 16M token，DeepSeek-V3 从 3,072 条爬到 15,360 条序列。Llama 3 报告给出的直觉是“早期小 batch 更稳、后期大 batch 更高效”。文献里对应这一规律的概念是**临界 batch size（critical batch size）**：超过临界点后，batch 翻倍换不来等比例的步数缩减，数据效率开始递减。[Zhang 等（2024）](https://arxiv.org/abs/2410.21676) 按相对线性缩放多出 20% 数据开销来定义这一临界点，在预训练设置下证实它会随训练推进持续增大——早期小 batch 保数据效率，后期放大 batch 换集群吞吐。
 
-这句话背后有一个可以引用的概念，临界 batch size。batch 加倍，一步的梯度噪声减小，但超过某个大小之后，继续加倍换不来等比例的步数节省，多出来的 token 被浪费了。[Zhang 等](https://arxiv.org/abs/2410.21676) 在预训练设置里量过这个临界值，它随训练的推进而增大。照这个结论，早期用小 batch 是不浪费 token，后期放大 batch 是在数据效率不掉的前提下换吞吐。这是文献对这类日程的解释，两份报告自己没有这样论证。
+需要留意的是，batch 爬坡会直接抬升或拉低第六节的监控基线：大 batch 的梯度噪声底更低，切换前后的 `global_grad_norm` 不在同一条水平线上；横轴画训练曲线时应当用**累计 token 数**而非 step 数，并把每次 batch 切换标成竖线。
 
-batch 变了，第六节的日志也跟着变。全局梯度范数的噪声底随 batch 增大而降低，爬坡前后的 grad norm 不在同一个基线上；每步的 token 数变了，按 step 画的曲线和按 token 画的曲线会错开。记日志时横轴用累计 token 数，batch 切换的位置单独标出来。
+### 4.3 AdamW 的两个关键旋钮：$$\beta_2$$ 与 Weight Decay
 
-### 4.4 优化器的两个细节
+Llama 3 405B 主文没有在该段逐一列出 $$\beta$$、weight decay 和 clip 的具体值；DeepSeek-V3 则明确给出了 $$\beta_1=0.9$$、$$\beta_2=0.95$$、weight decay 0.1。为什么大模型预训练普遍把默认的 $$\beta_2=0.999$$ 压低到 `0.95`？从更新公式直接算，有两个量级悬殊的效果：
 
-Llama 3 405B 那一段没有重复 $$\beta$$、weight decay 和 clip。不要从 Llama 2 或从 DeepSeek 把这些数抄过去当作 Llama 3 的事实。
+1. **二阶矩记忆半衰期**：指数滑动平均的半衰期是 $$\ln 0.5 / \ln \beta_2$$。$$\beta_2 = 0.999$$ 对应约 **693 步**，$$\beta_2 = 0.95$$ 只有约 **14 步**。
+2. **历史一、二阶矩可忽略时的孤立尖峰更新倍数**：假设训练已过初期（偏差修正 $$1-\beta^t \approx 1$$），此前一、二阶矩可忽略，这一步突然撞上一个孤立大梯度 $$g_t$$（且 $$\epsilon \ll \sqrt{v_t}$$），单步有效更新倍数近似为
 
-DeepSeek 把 $$\beta_{2}$$ 写成 0.95 而不是 0.999，报告没有写动机。能从这个数直接算出来的是二阶矩的记忆长度，算术：指数滑动平均的半衰期是 $$\ln 0.5/\ln\beta_{2}$$，0.95 对应约 14 步，0.999 对应约 693 步。Adam 的步长是梯度除以二阶矩的平方根。一个参数长期只有很小的梯度，二阶矩也很小；梯度突然变大时，$$\beta_{2}=0.999$$ 的二阶矩要几百步才跟上，这期间的步长被一个过时的小分母放大。0.95 时十几步就跟上了。这是从更新公式读出来的预防作用，不是 spike 已经发生后的诊断。
+$$
+\frac{\lvert m_t \rvert}{\sqrt{v_t}} \approx \frac{(1-\beta_1)\lvert g_t \rvert}{\sqrt{(1-\beta_2) g_t^2}} = \frac{1-\beta_1}{\sqrt{1-\beta_2}}
+$$
 
-AdamW 也不是此后唯一的优化器。2025 年的 [Kimi K2](https://arxiv.org/abs/2507.20534) 用 MuonClip（Muon + QK-Clip）压住注意力 logit，并报告预训练 15.5T token 期间没有 loss spike。QK-Clip 和第六节的 QK-Norm 名字相近，做的不是一件事。QK-Norm 改前向：每次算注意力之前把 query 和 key 归一化。QK-Clip 不改前向：每步更新之后检查各个注意力头的最大 logit，超过阈值就把这个头的 query 和 key 投影权重按比例缩小。前者是结构里常驻的一个算子，后者是优化器旁边的一道事后检查。AdamW 仍是下面这张表里两家的选择。
+代入 $$\beta_1=0.9$$：$$\beta_2=0.999$$ 时这一比值为 **3.16**，$$\beta_2=0.95$$ 时只有 **0.45**——两者相差 $$\sqrt{50} \approx 7.07$$ 倍。这个近似依赖梯度历史。若此前梯度一直是 `0.01`、这一步跳到 `1.0`，同样取 $$\beta_1=0.9$$，两种设置的更新倍数分别变成 **3.287**（$$\beta_2=0.999$$）和 **0.487**（$$\beta_2=0.95$$），都超过了各自的零历史近似值。减小 $$\beta_2$$ 能让二阶矩更快跟上这次突变，压低尖峰当步的更新幅度。
 
-| | Llama 3 405B | DeepSeek-V3 |
+另一个常被误解的旋钮是 **Weight Decay**。对受 RMSNorm 保护、具备局部尺度不变性的线性层权重而言，Weight Decay 的主要作用早就不是传统意义上的防过拟合正则项。正如 [Kosson 等（2023）](https://arxiv.org/abs/2305.17212) 在**旋转平衡（rotational equilibrium）**分析中指出的：没有 Weight Decay 时，随机梯度更新会让权重范数持续变大，而尺度不变层对方向敏感、对绝对范数不敏感，权重范数越大，同样幅度的更新造成的角度偏转（即有效学习率）反而悄悄缩小；恰当的解耦 Weight Decay 把权重范数稳在平衡点附近，保证不同层在长周期内维持均衡的有效角步长。
+
+### 4.4 Muon 家族：原理、独立基准与各家分歧
+
+2025–2026 年，预训练优化器最重要的变化是 **Muon** 从小规模实验走进了万亿级 MoE 旗舰跑。
+
+AdamW 对梯度矩阵做的是**逐元素标量**预处理，只管每个坐标的方差大小；Muon 则对二维隐藏层权重矩阵的动量做 **Newton-Schulz 迭代近似正交化**，把更新矩阵的非零奇异值拉向接近 1。直觉上，普通梯度更新往往被少数几个大奇异值方向主导，正交化把这些主方向压平、把被淹没的小奇异方向抬起来，因此每一步探索到的有效方向更丰富。
+
+但 Muon 到底能省多少算力，目前有两套必须并排看的口径：
+
+- **[Moonlight（Liu 等，2025）](https://arxiv.org/abs/2502.16982)** 给 Muon 补上 Weight Decay 和按矩阵形状重缩放的更新幅值。在 compute-optimal 拟合中，他们报告 Muon 约用 **52% FLOPs** 达到与 AdamW 相当的损失（约 2 倍计算效率）；随后将该配置扩到 3B/16B MoE、5.7T token 的实训中跑通。
+- **[Wen 等（ICLR 2026，arXiv:2509.02046）](https://arxiv.org/abs/2509.02046)** 做了严格独立基准，指出此前许多“2 倍加速”部分源于 AdamW 学习率未充分调优或拿中间 checkpoint 对比；在同等调参的 8× Chinchilla 等效数据预算对比下（约 130M 到 1.2B 稠密模型，非万亿 MoE 的实测墙钟节省），Muon 相对 AdamW 的加速从 **0.1B 时的约 1.4 倍回落到 1.2B 时的约 1.1 倍**。
+
+尽管不同规模下的真实收益幅度仍有争议，2026 年多家旗舰 MoE 已把 Muon 纳入主配方，以换取收敛速度与大 batch 场景下的优势。与此同时，Kimi K2 等团队观察到 Muon 更容易触发注意力 logit 失控。面对同一隐患，2025–2026 年各家走出了**优化器侧**与**结构侧**两条分歧路线：
+
+<div style="overflow-x:auto" markdown="1">
+
+| 模型（arXiv 首版月份） | 优化器分工与正交化配置 | 如何防 Muon 触发注意力 logit 失控 |
 |---|---|---|
-| 参数 | 405B，全部激活 | 671B 总参数，每 token 约 37B 激活 |
-| Token | 15.6T | 14.8T |
-| 优化器 | AdamW；β、weight decay、clip 未在该段写明 | AdamW，β=(0.9, 0.95)，wd 0.1，clip 1.0 |
-| 峰值 LR | 8×10⁻⁵ | 2.2×10⁻⁴ |
-| 日程 | warmup 8k step，余弦收到 8×10⁻⁷ | 常数到 10T，再余弦，最后两级平台 |
-| 序列 | 4096 → 8192 | 预训练 4096；之后另做 32K/128K 扩展 |
-| 稳定性自述 | 很少 loss spike，没有为发散做干预 | 没有不可恢复的 spike，没有回滚 |
+| **[Kimi K2](https://arxiv.org/abs/2507.20534)**（2025-07） | MuonClip（15.5T token 无 loss spike） | **优化器侧（QK-Clip）**：每步更新后检查各头最大 logit；越界时在 MLA 中对每头内容 $$q, k$$ 权重乘 $$\sqrt{\gamma}$$、旋转 $$q$$ 乘 $$\gamma$$，共享旋转 $$k$$ 不动 |
+| **[GLM-4.5](https://arxiv.org/abs/2508.06471)**（2025-08） | Muon 加速收敛并支持更大 batch（355B/32B MoE） | **结构侧（QK-Norm）**：在前向点积前直接归一化 query 与 key |
+| **[DeepSeek-V4](https://arxiv.org/abs/2606.19348)**（2026-04） | 隐藏矩阵用 Muon（8+2 步混合 Newton-Schulz，更新 RMS 0.18）；embedding、预测头、RMSNorm 与 mHC 门控因子及静态偏置留 AdamW | **结构侧（不用 QK-Clip）**：明确省去 QK-Clip，在注意力上对 query 与 KV 条目加 RMSNorm |
+| **[Kimi K3](https://arxiv.org/abs/2607.24653)**（2026-07） | Muon（wd 0.1），Q/K/V 投影动量按注意力头切块做**逐头正交化** | **优化器侧**：沿用 K2 的权重裁剪机制，配合逐头正交化控制各头尺度 |
+
+</div>
+
+把两条经典的 2024 AdamW 配方先收成对照表（公开报告未单列的参数直接标明未披露），后面第七节再把 2026 年的新配方接上去：
+
+<div style="overflow-x:auto" markdown="1">
+
+| 维度 | Llama 3 405B | DeepSeek-V3 |
+|---|---|---|
+| 参数 | 405B（全激活） | 671B 总参数，每 token 约 37B 激活 |
+| 预训练 Token | 15.6T | 14.8T |
+| 优化器 | AdamW（该段未逐列 $$\beta$$、wd 与 clip） | AdamW，$$\beta=(0.9, 0.95)$$，wd 0.1，clip 1.0 |
+| 峰值 LR | $$8\times 10^{-5}$$ | $$2.2\times 10^{-4}$$ |
+| 日程 | warmup 8k step，余弦收到 $$8\times 10^{-7}$$ | 常数到 10T，4.3T 余弦，末段两级平台 |
+| 预训练序列 | 4096 → 8192（后再扩至 128K） | 4096（后再扩至 32K / 128K） |
+| 稳定性记录 | 极少 spike，未为发散做人工干预 | 无不可恢复 spike，无回滚 |
+
+</div>
 
 ---
 
-## 五、精度：降的是 GEMM，不是所有算子
+## 五、精度、硬件累加，以及从 FLOPs 到 GPU 小时的算力账
 
-### 5.1 默认配方
+### 5.1 默认配方：BF16 与 FP32 常驻状态
 
-默认配方仍是 BF16 计算、FP32 master weight 和 Adam 状态。BF16 的指数位和 FP32 一样宽，attention 分数不容易像 FP16 那样直接溢出。GLM-130B 的 spike 发生在 FP16 栈上，报告没有做 BF16 对照。指数位同宽，所以换 BF16 有可能消掉其中一批溢出；这是从数值格式推出来的，不是那份报告的结论，也覆盖不了范数本身在漂的情况。
+稠密预训练的默认基线仍是 BF16 计算配 FP32 master weight 与优化器状态。BF16 的指数位和 FP32 一样都是 8 位，不容易像 FP16 那样在注意力分数或大梯度上直接上溢。GLM-130B 的不稳定发生在 FP16 栈上，切换到 BF16 能天然消除一大批溢出问题，但管不住向量范数或权重本身持续漂大。
 
-### 5.2 V3 的 FP8 覆盖了什么
+### 5.2 DeepSeek-V3 的 FP8 边界：降的是三个线性 GEMM
 
-DeepSeek-V3 的 FP8 不是「整个模型用 FP8 训练」。三个 GEMM——前向、激活梯度、权重梯度——用 FP8 输入，累加再抬回更高精度。激活按 1×128 分块缩放，权重按 128×128 分块缩放，用来避免一个离群值把整块的 scale 撑爆。以下部分保持原来的 BF16 或 FP32：**embedding、输出头、MoE 门控、Norm、attention**。master weight、权重梯度和优化器状态也保持更高精度。
-
-### 5.3 细粒度缩放和累加精度
-
-FP8 只有 8 位，能表示的动态范围很窄。量化之前要先除以一个缩放因子，把数值挪进可表示的范围。缩放因子取多大的一块数据来定，是这套方案的核心。
-
-常见的做法是整个张量共用一个缩放因子，取张量里绝对值的最大值。一个离群值就能把这个因子撑大，其余所有数被挤到零附近的几个格子里，精度几乎丢光。激活里这种离群值很常见。V3 把块切小：激活按每个 token、每 128 个通道一块，权重按 128 乘 128 一块，各算各的缩放因子，离群值只影响它所在的那一小块。缩放因子是在线算的，每次用当前这一块的最大绝对值，不沿用历史统计。
-
-之前的 FP8 训练方案常在不同的张量上混用两种 FP8 格式，一种多给指数位，一种多给尾数位。V3 写明它没有这样做，所有张量都用尾数位更多的那一种；报告把这归因于细粒度缩放：块内的数值范围已经被缩放因子收窄，不再需要靠格式里的指数位去覆盖。
-
-第二处是累加。矩阵乘法要把很多个乘积加起来，报告指出硬件上 FP8 矩阵乘的累加器保留的精度有限，内积的维度一大，累加误差就显著。V3 的处理是每累加一段就把中间结果搬到高精度的寄存器里，乘上缩放因子再继续加。细粒度的缩放因子正好在这一步被乘回去，两件事是配套的。
-
-存储侧也分了档：AdamW 的一阶矩和二阶矩用 BF16 存，master weight 和用于梯度累积的梯度仍是 FP32。图 7 把这几样归在「高于 FP8」的一侧，它们彼此的精度并不相同。
-
-### 5.4 0.25% 这个数的口径
-
-他们用来和 BF16 对比的相对 loss 误差低于 0.25%，这个数来自接近 DeepSeek-V2-Lite 和 V2 的规模、大约 1T token 的验证，不是 671B 全程对 BF16 重训一遍的差值。671B 本身没有不可恢复的 spike，说明这套「GEMM 用 FP8、敏感算子留高精度」在那次运行里站得住；它不说明任意一个 FP8 内核都可以打开。
-
-精度故障和数据故障的分界很具体：同一 batch 换一组机器或换一个集合通信实现就不再出现 NaN，先查缩放、累加和 all-to-all，不要先去删文档。
+DeepSeek-V3 的 FP8 训练不是「全网降到 8 位」。真正吃进 FP8 输入的，只有线性层的三个矩阵乘：**前向 Fprop（$$X W$$）、激活梯度 Dgrad（$$dY W^{\top}$$）、权重梯度 Wgrad（$$X^{\top} dY$$）**，且三者的输出均回到 BF16 或 FP32，不把中间梯度直接落回 8 位。以下算子全部留在 BF16 或 FP32：**embedding、输出头、MoE 门控（Router）、Norm、attention**。常驻存储也分了档：master weight 与梯度累积用 FP32，**AdamW 的一阶矩和二阶矩压成 BF16 存储**。
 
 ![DeepSeek-V3 混合精度边界：降的是线性层 GEMM，不是所有算子](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-6.png)
 
-*图 7：DeepSeek-V3 的混合精度边界。实线是前向计算与权重写回，虚线是回传给常驻高精度状态的梯度。左框三个线性层 GEMM 使用细粒度分块缩放的 FP8 输入并抬回高精度累加；右框敏感算子以及常驻的 FP32 master weight、权重梯度存储和 AdamW 状态保持高精度。*
+*图 7：DeepSeek-V3 的混合精度边界。左框仅三个线性层 GEMM（$$X W$$、$$dY W^{\top}$$、$$X^{\top} dY$$）使用全 E4M3 细粒度分块缩放输入，并每 128 个元素抬回 FP32 寄存器累加、输出 BF16/FP32；右框敏感算子与常驻高精度状态保持 BF16/FP32。*
 
-### 5.5 每十亿有效训练 token 的账单
+### 5.3 细粒度缩放、全 E4M3 GEMM 输入与 Hopper 14-bit 累加限制
 
-单看公式 $$C \approx 6ND$$ 或硬件标称的 FP8 峰值算力，常会出现「理论上 FLOPs 更低、实际墙钟却没有更快」的反差。把同一笔 **1B 有效训练 token**（即 10 亿个 shift 后真实产生交叉熵的目标 token）的成本摊开记账，差距马上显形。下面给出一张**记账模板（算式与待填字段，无公开实测日志时不编造数字）**：
+FP8 只有 8 位，传统整张量（per-tensor）共用的缩放因子只要撞上一个激活离群值，整块张量的其余数值就被挤到零附近，有效精度清零。V3 的解法由三块咬合在一起的硬件-算法设计构成：
 
-| 账目项 | 怎么算 / 从哪读 | 配方 A（例：Dense BF16） | 配方 B（例：MoE FP8） |
+1. **细粒度在线分块缩放**：激活按 `1×128`（单个 token 的 128 个通道）分块，权重按 `128×128` 分块，每一小块实时取当前块最大绝对值算缩放因子（不沿用历史延迟统计），让某一块的极值只影响这一块的量化精度。
+2. **FP8 GEMM 输入统一 E4M3（对比前人 E4M3/E5M2 混用）**：早期 FP8 方案（如 Transformer Engine 经典配置）通常前向用尾数更宽的 E4M3、反向梯度换指数更宽的 E5M2 以防梯度溢出。DeepSeek-V3 明确抛弃了这种混用，**进入 FP8 GEMM 的前向激活、权重与反向梯度输入全部采用 E4M3**（报告 §3.3.3 仅在极少数低精度激活缓存处保留 E5M6 特例）——各块独立选择缩放因子，缓解了跨块量级差异对指数范围的压力，块内非零值之间的比值在舍入前仍然不变。
+3. **绕开 H800 Tensor Core 的 14-bit 累加瓶颈**：矩阵乘需要把长内积维度 $$K$$ 上的乘积加起来。DeepSeek-V3 报告揭露了一个关键的硬件约束——在 **NVIDIA H800** FP8 Tensor Core 上实测，`WGMMA` 指令在内部累加对齐尾数后，**仅保留约 14 位有效尾数**，其余直接截断，长内积下的舍入误差会显著拉偏梯度。因此 V3 的自定义 kernel 每累加 $$N_C = 128$$ 个元素（即 **4 次 WGMMA 指令**），就把 Tensor Core 里的部分和提升到 CUDA Core 的 **FP32 寄存器**中，顺手把分块缩放因子乘回去再继续累加，并与下一批 WGMMA 计算流水重叠。
+
+### 5.4 0.25% 口径与 2025–2026 的 4-bit 折中
+
+DeepSeek-V3 报告里「相对 BF16 的 loss 误差低于 0.25%」，来自附录 B.1 的两档对照实验——**16B（约 1.33T token）**与 **230B（约 0.9T token）**，并不是把 671B 全程用 BF16 重训一遍测出来的。671B 全程无不可恢复 spike 证明了这套细粒度 E4M3 + FP32 提升累加在它的算子栈上站得住，但不代表随便打开任意一个粗粒度 FP8 内核都等价。排查精度与数据边界时有一条很实的判据：同一个 batch 换一组机器或换一个集合通信实现就不再出 NaN，先查缩放、累加和 all-to-all，不要先删文档。
+
+再往下探到 4-bit，NVIDIA 的 [NVFP4 预训练研究（arXiv:2509.25149）](https://arxiv.org/abs/2509.25149) 展示了借助随机 Hadamard 变换（RHT）打散离群值、二维分块缩放、随机舍入以及敏感层保留高精度，在 4-bit 下逼近 FP8/BF16 基线的路线。而在 2026 年的超大 MoE 旗舰报告里，[DeepSeek-V4 §5.2.1](https://arxiv.org/pdf/2606.19348#page=33) 在后训练阶段对 MoE 专家权重和 CSA 索引器的 QK 路径做 FP4 量化感知训练（QAT）。[Kimi K3 §4.1.4](https://arxiv.org/pdf/2607.24653#page=14) 从 SFT 起就对路由专家做 QAT，权重用 MXFP4，激活用 MXFP8，RL 阶段的采样和训练沿用同一套量化方案。这类后训练 QAT 路线让推理侧用上 4-bit 权重，同时避开了把全网预训练一起压到 4-bit 的风险。
+
+### 5.5 按公开训练 token 数折算的 GPU 小时与 MFU
+
+$$C \approx 6ND$$ 本身与计算精度无关，受精度影响的是硬件的标称峰值吞吐。衡量硬件效率常用的两个指标是 **MFU（Model FLOPs Utilization）** 和 **HFU（Hardware FLOPs Utilization）**：MFU 的分子只算模型有效的前向加反向 FLOPs（不含激活重算），HFU 则把重算也算进分子。就像我们在[《512K 上下文的全参 SFT》](/512K-Long-Context-SFT-Postmortem/)里拆过的，开启整层重算后，硬件实际跑出的 HFU 是 57.91%，折算回不计重算的 MFU 只有 $$57.91\% \times 3/4 = 43.43\%$$。
+
+更关键的是，**不写明分子与分母口径的利用率数字根本没法横比**：第一，硬件峰值按 BF16 还是 FP8 算（H100 与 H800 SXM5 的 Tensor Core 标称稠密峰值相同，**BF16 为 989 TFLOPS，FP8 为 1,979 TFLOPS**，H800 主要缩减的是机内 NVLink 带宽）；第二，MoE 的模型 FLOPs 只按 $$6 N_{\mathrm{act}} D$$ 近似算，还是把路由、MLA 注意力和 MTP 模块都算进去；第三，分子和分母是否来自同一时间窗口——稳态单步 MFU 与拿汇总 GPU 小时反推的比值，口径并不重合。
+
+把 Llama 3 405B 和 DeepSeek-V3 的公开数字放到同一张表里核对（所有估算算术均可由 [verify_series_math.py](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_series_math.py) 复算）：
+
+<div style="overflow-x:auto" markdown="1">
+
+| 账目项 | Llama 3 405B（Dense BF16） | DeepSeek-V3（MoE FP8） | 口径与来源说明 |
 |---|---|---|---|
-| 总参数 / 每 token 激活参数 | 模型配置（MoE 必须分开报） | N_total = N_act | N_total 与 N_act 分列 |
-| 理论训练 FLOPs（每 1B 有效 token） | 约 6 · N_act × 10⁹（不含长序列 S² 项） | 待填 | 待填 |
-| 空填充与截断浪费占比 | 1 − (有效目标 token ÷ 前向总 token)（来自 packing 统计） | 待填 | 待填 |
-| Activation 重算比例 | 开启 checkpointing 后额外前向占比 | 待填 | 待填 |
-| 通信与负载失衡占比 | DP all-reduce、TP、以及 MoE all-to-all / 拖尾等待（参见[并行策略文章](/What-Each-Parallelism-Actually-Shards/)） | 待填 | 待填 |
-| Checkpoint 写盘与验证停顿 | 写盘阻塞时间占总墙钟比例 | 待填 | 待填 |
-| 实测有效吞吐（tokens / s / GPU） | 实测有效目标 token ÷（总卡数 × 墙钟秒数） | 待填 | 待填 |
-| **每 1B 有效 token 实付卡时** | 10⁹ ÷（实测有效吞吐 × 3600） | 待填 | 待填 |
+| 总参数 / 激活参数 | 405B / 405B | 671B / 37B | MoE 理论算力按激活参数估算 |
+| 公开预训练 Token 数 | 15.6T（论文第 1 页） | 14.8T（论文表 1） | 均非 shift+mask 后的有效标签计数 |
+| $$6 N_{\mathrm{act}} D$$ 理论算力 | $$3.79\times 10^{25}$$ FLOPs | $$3.29\times 10^{24}$$ FLOPs | 不含 $$S^2$$ 注意力、路由与 MTP 额外项 |
+| 公开 GPU 小时 | 30.84M H100 GPU-h（[模型卡](https://huggingface.co/meta-llama/Llama-3.1-405B#hardware-and-software)） | 2.664M H800 GPU-h（论文表 1） | Meta 为训练总时长（未拆阶段）；V3 明确分出预训练 2.664M、扩窗 119K、后训练 5K |
+| **按公开 token 数折算的 GPU 小时（每 1B）** | **1,977 H100 GPU-h** | **180 H800 GPU-h** | Meta 为“模型卡训练总时长 ÷ 论文预训练 token 数”跨来源粗估；两者卡时比约 **11.0 倍** |
+| 报告稳态步级 MFU | **43%**（8K 卡 8K）→ **41%**（16K 卡 8K）→ **38%**（16K 卡 128K） | 报告未单列稳态 MFU | 来自 Llama 3 论文表 4（BF16 峰值口径） |
+| 汇总反推利用率估算（BF16 989 TFLOPS） | **34.5%**（粗估） | **34.6%**（粗估） | $$6 N_{\mathrm{act}} D \div (\text{公开卡时}\times 3600 \times 989\text{T})$$ |
+| 汇总反推利用率估算（FP8 1,979 TFLOPS） | 不适用（BF16 训练） | **17.3%**（粗估） | 分母换 FP8 峰值后减半（分子未计 MTP/注意力） |
 
-真正该拿去比预算的是最后一行「实付卡时」，而不是第二行的理论 FLOPs。MoE 按激活参数算理论计算量小得多，但一旦跨节点 all-to-all 通信或路由负载不均把 GPU 卡在同步等待上，或者激活重算与未打满的 padding 吃掉有效吞吐，理论上的算力优势就会在墙钟里消失；FP8 也同理，只有当 GEMM 占主导、细粒度缩放与通信开销不反噬时，端到端吞吐才会兑现。
+</div>
+
+把表里最容易被误读的两处口径拆清楚：
+
+- **43% 与 34.5% 为什么不能直接相减并归因给停机**：Llama 3 论文表 4 报出的 43% / 41% / 38% 是三种特定集群与序列配置下的稳态 BF16 MFU；而 34.5% 是拿模型卡里未按阶段拆分的训练总时长（30.84M GPU-h，论文 §3.4 将预训练、长上下文与退火列为三阶段）和近似公式 $$6ND$$ 跨来源反推出来的粗估比值。两者分子和统计窗口都可能不同，把八个多百分点的差值全归因给故障、写盘和评测并不成立。若要看真实的集群停顿损耗，应该直接查论文 §3.3.4 给出的**有效训练时间（effective training time）**记录：在 16,384 卡跑满 54 天的快照窗口里，尽管发生了四百多次意外中断，团队依然把有效训练时间保在了 **90% 以上**。
+- **1,977 与 180 的比值说明什么，不说明什么**：两者比值约 **10.98**，反映的是各自公开口径下两款不同 GPU 消耗的卡时比。没有实际卡时单价，推不出精确的美元成本比；没有同软件栈的控制消融，也无法直接拆出 MoE 稀疏化、FP8 矩阵乘和通信重叠各自贡献了多少。至于按 FP8 1,979 TFLOPS 反推 V3 只有 17.3%，本身就提醒了两点：一是分子 $$6 N_{\mathrm{act}} D$$ 漏掉了 MTP、MLA 注意力和非矩阵乘算子，二是细粒度分块缩放、每 128 元素抬回 FP32 寄存器、跨机 all-to-all 与路由拖尾都会把实际吞吐拉离 Tensor Core 标称峰值。
+
+在自己的集群上，可以把每 1B 有效目标 token 的实付卡时写成一个能从日志复算的数。设同一统计窗口内各卡累计占用 $$G$$ 个 GPU 秒，按 1.2 节口径累计的全局有效目标 token 数为 $$N$$，则每 1B 有效目标 token 消耗 $$G \times 10^9 / (3600 N)$$ 个 GPU 小时。想往下压它，抓手也就四件：压低 packing 空填充与截断浪费、在显存允许时把整层重算缩成选择性重算、用节点受限路由与计算-通信重叠压住跨机等待、用异步写盘把 checkpoint 停顿藏进后台。
 
 ---
 
-## 六、Loss spike：先分类，再动旋钮
+## 六、Loss Spike：2×2 重放归因、四类爆炸与集群故障
 
-Loss spike 指的是 loss 在很少的 step 内明显跳起。它可能在几十到几百 step 里自己回到原轨迹，也可能走到 NaN。跳一次不等于配方错了。Llama 3 405B 和 DeepSeek-V3 的正式运行都报告没有被迫回滚。下面的路径是异常分支。
+Loss spike 指 loss 在极少步数内突然跳起。它可能在几十到几百步内自行回到原轨迹，也可能直接发散成 NaN。跳一次不等于配方全错；Llama 3 405B 和 DeepSeek-V3 正式运行都报告没有被迫回滚。但一旦撞上不可恢复的跳变，历史上写得最清楚的两份相反案例应该摆在任何「肯定是脏数据」的猜测之前：
 
-历史上写得最清楚的两次相反结论，应该放在任何「一定是坏数据」之前：
-
-- **PaLM 540B** 大约出现 20 次 spike，尽管开了梯度裁剪。处理是：从 spike 开始前大约 100 step 的 checkpoint 重开，跳过前后大约 200–500 个 batch。他们把 spike 周围的 batch 拿到**更早的 checkpoint** 上重训，**没有再次跳变**。因此那次 spike 不是数据单独的属性，而是某一批数据和当时参数状态碰在一起。
-- **GLM-130B** 在 FP16 混合精度下，梯度范数会先跳，loss 过几步才塌。异常梯度主要在 embedding。他们用 Embedding Gradient Shrink：前向值不变，反传时 embedding 梯度乘 0.1。最终运行里晚阶段仍有三次发散，继续把这个系数再缩小还能稳住。这和 PaLM 的「跳过 batch」不是同一类修复。
+- **[PaLM 540B](https://arxiv.org/abs/2204.02311)** 尽管开了梯度裁剪，仍出现约 20 次 spike。论文记录的处理方式是从 spike 前约 100 步的 checkpoint 回滚，跳过前后约 200–500 个 batch。他们把触发 spike 的同一批数据拿到**更早的 checkpoint** 上重训，**并没有再次跳变**——那次事故不是数据单独的错，而是特定批次撞上了当时的参数与优化器状态。
+- **[GLM-130B](https://arxiv.org/abs/2210.02414)** 在 FP16 混合精度下，梯度范数先暴涨，几步之后 loss 才塌陷，异常集中在 embedding 层。他们采用 Embedding Gradient Shrink（前向不变，反传对 embedding 梯度乘 0.1）稳住了训练；晚阶段仍出现三次发散，继续缩小系数后再次稳住。这和 PaLM 的「回滚跳 batch」完全不是同一类故障。
 
 ![Loss spike 的诊断分支](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-5.png)
 
-*图 8：上面两条分叉回答「要不要动数据和 checkpoint」。下面四格回答「信号已经指向某一层时，旋钮是哪一个」。梯度裁剪和降低学习率是围栏，放在诊断之后。*
+*图 8：上半部分先确认基准复现，再按 2×2 重放拆因；下半部分在领先信号指向具体层级或硬件时，对应到各自旋钮。梯度裁剪和降低学习率是兜底围栏，排在保全现场与归因之后。*
 
-### 6.1 重放实验：同一次尖峰，怎样决定隔离数据还是回滚
+### 6.1 2×2 重放规程，以及集群非确定性的现实
 
-先把「公开报告里已经发生过的事实」和「本篇设计的重放规程」明确分栏，避免把工程规程归给论文：
+基于 PaLM 与 GLM 的这两类历史教训，工程上处理不可恢复尖峰的标准做法是先做两道快筛，再跑受控重放。快筛只看两件事：跳变有没有在几十步内自行恢复，以及 1.4 节记录的五项领先信号（`n_valid_tokens`、`global_grad_norm`、`emb_grad_norm`、`max_attn_logit`、`output_log_z`）是否始终有界。若自行恢复且全部有界，记下 step 和 `batch_digest` 继续观察，不要为了一次抖动同时改五个超参。
 
-| 分栏 | 内容 |
-|---|---|
-| **公开报告事实** | PaLM 540B：约 20 次 spike，从 spike 前约 100 步 checkpoint 回滚并跳过约 200–500 batch；拿更早 checkpoint 重训同一批数据未复现（状态×数据交互）。GLM-130B：FP16 下 embedding 梯度范数先跳、loss 后塌，反向对 embedding 梯度乘 0.1 稳住。 |
-| **本文重放规程（工程设计）** | 用下方 2×2「状态 × 数据」矩阵做受控重放，固定精度与随机性设置，再决定是回滚跳过、调数值旋钮，还是隔离样本回写第一篇 sidecar。 |
+若没有恢复或走向 NaN，先保全现场 checkpoint 与日志，再用一个有历史日志的原训练 `(state, batch)` 对复验重放管线能对上历史 loss；确认管线可信后，再按下面的 **2×2 状态 × 数据对照矩阵**做受控重放。**前提是完整恢复状态，绝不只是加载模型权重**：必须同步恢复权重、实际优化器状态（如 AdamW 一二阶矩或 Muon 动量）、学习率步数、数据游标与采样顺序、各卡 RNG 状态以及精度缩放统计，同时固定并行拓扑、精度与确定性设置。
 
-动手重放前，先看两道前置判断：这次跳变有没有在几十步内自行恢复，以及 1.4 节的五项领先信号（`global_grad_norm`、`emb_grad_norm`、`max_attn_logit`、`output_log_z`、`n_valid_tokens`）是否仍然有界。若自行恢复且全部有界，记下 step 与 `batch_digest` 即可，不要为了一次尖峰改五个超参。
-
-若没有恢复，或者走向 NaN，就按下面的 **2×2 状态 × 数据矩阵**做受控重放。**关键前提是完整恢复而不只是加载权重**：必须同时恢复模型权重、AdamW 优化器一二阶矩、学习率日程步数、数据游标与采样顺序、各卡 RNG 随机状态，以及适用的精度状态（如 FP8 缩放统计）；并且保持并行拓扑、精度与确定性设置不变。每次重放统一记录 `batch_digest`/文档 ID、裁剪前梯度范数、`max_attn_logit`、输出 $$\log Z$$ 与首次出现异常的层号。
+<div style="overflow-x:auto" markdown="1">
 
 | | 可疑 batch（由 manifest 按 step 反查） | 同形状对照 batch（相同有效目标数与序列长度） |
 |---|---|---|
-| **尖峰前状态**（紧邻 spike 前的完整 checkpoint） | **格 A（基准复现）**：确认在原状态下能否复现；若换机器或换集合通信实现后不再 NaN，先查硬件、通信与 FP8 累加 | **格 B（换数据验状态）**：若对照 batch 也炸，说明问题已蓄积在权重/优化器状态里，按首发异常层去动 6.2 节对应旋钮 |
-| **更早状态**（早于 spike 约 100 步或更早的完整 checkpoint） | **格 C（换状态验数据）**：若格 A 炸而格 C 不炸，指向「状态 × 数据」交互；若跨多个更早状态都复现，构成隔离并审计样本的理由 | **格 D（阴性对照）**：预期全程平稳；若格 D 也异常，说明重放环境、代码或配置本身已漂移，前三个格子的结论全部作废 |
+| **尖峰前状态**（紧邻 spike 前的完整 checkpoint） | **格 A（基准复现）**：先确认原状态下能否复现；若换机器或集合通信后消失，先查硬件 SDC、通信与 FP8 累加 | **格 B（换数据验状态）**：若对照 batch 也炸（且格 C、D 正常），优先怀疑后期模型/优化器状态已蓄积异常，必要时再换一批对照数据复核，再按首发异常层动 6.2 节旋钮 |
+| **更早状态**（早于 spike 约 100 步或更早的 checkpoint） | **格 C（换状态验数据）**：仅在格 A 确认复现且格 B、D 正常的前提下，格 C 不炸指向「状态 × 数据」交互；若跨多个更早状态都复现，构成隔离并审计样本的理由 | **格 D（对照检查）**：预期平稳；因为该组合未必在原轨迹跑过，若格 D 异常先暂停归因，逐项核查对照数据、恢复状态、运行环境与随机性 |
+
+</div>
 
 ![Loss Spike 的 2×2 重放矩阵：状态 × 数据](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261106-9.png)
 
-*图 9：2×2 重放矩阵。顶部蓝框列出完整恢复前提，四格按「状态 × 数据」拆开根因，虚线框为守住实验有效性的阴性基线对照。*
+*图 9：2×2 重放矩阵。顶部蓝框列出完整恢复前提，四格按「状态 × 数据」拆开根因，右下虚线框用于复核对照数据、恢复状态与运行环境是否可靠。*
 
 读这张四格表要守住三条克制边界：
 
-1. **只在格 A 复现（B、C、D 正常）**：优先按状态与样本的交互处理——参照 PaLM 从更早 checkpoint 回滚并跳过覆盖 spike 前后的那一段 batch。这要求 **checkpoint 保存间隔必须短于回滚窗口**；每 1000 步才存一次，就拿不出可用的回滚点。
-2. **格 A 与格 C 均复现（B、D 正常）**：这是**隔离这批样本并做内容审计的充分理由**，但**不是宣判该文档必然有错**——有时只是合法的极端长数字串、罕见 Unicode 或特殊代码结构碰到了当前 tokenizer/精度边界。通过第一篇 manifest 反查出具体 `doc_id`，写入 sidecar 隔离区并抽检原文，而不要只跳过 step 号（只跳 step 号，下一轮 shuffle 同样的页面还会进来）。
-3. **单次不复现不能证明数据干净**：如果格 A 在某次重放里没再触发，只说明在当前状态、通信归约顺序或随机状态下未触发，不能把这批数据直接打上「已证实无害」的标签；同样，格 A、B 同时复现时，不要去删无辜文档，立刻转向下一节的三个数值旋钮。
+1. **先确认格 A 能复现，再结合 B、C、D 判断**：仅格 A 复现、格 B/C/D 均正常时，才指向「状态 × 数据」交互，可参照 PaLM 从更早 checkpoint 回滚并跳过覆盖 spike 前后的那段 batch。不能只凭更早状态下一次不复现就断定交互。
+2. **格 A 与格 C 均复现（B、D 正常）**：构成**隔离该批样本并做内容审计的充分理由**，但仍不直接宣判文档有错——有时只是合法的超长数字串、罕见 Unicode 或特殊代码撞上了当前 tokenizer 与数值边界。按[第一篇](/LLM-Training-Pipeline-Part1-Overview-and-Data-Engineering/) manifest 反查 `doc_id` 写入 sidecar 隔离区并抽检原文，不要只跳过 step 号（换个 epoch 或重新 shuffle，同一篇文档还会进来）。
+3. **格 D 或单次格 B 异常先留余地**：格 D 的「更早状态 × 对照 batch」未必在原轨迹上跑过，因此格 D 失败不能直接证明“环境漂移”，而应暂停归因，同时检查对照数据、恢复状态、环境与随机性；同样，格 A 与格 B 同炸、格 C 与格 D 正常时，优先怀疑后期蓄积的状态（而非单凭一次重放就下唯一结论），按首发异常层进 6.2 节排查。格 A 单次不复现也不能证明数据干净。
 
-### 6.2 三个数值旋钮，对应三种不同的爆炸
+这套 2×2 重放在真实万卡集群上落地时，还要面对三个非常具体的系统现实：
 
-**Embedding 梯度先于 loss 跳。** GLM 的实现等价于：前向仍输出原来的 embedding，反传梯度乘 $$\alpha$$（他们用 0.1）；在 PyTorch 里只需写成 `emb * alpha + emb.detach() * (1.0 - alpha)`。
+- **非确定性算子会让格 A 偶发消失**：标准 FlashAttention 反向的原子加、NCCL 归约顺序以及动态 batch 切分都会引入浮点末位漂移，导致同样状态重跑一次未必撞进同一个 NaN 悬崖。[DeepSeek-V4 §3.3](https://arxiv.org/abs/2606.19348) 专门构建了 **batch 不变、确定性的 kernel 套件**，核心目标是逐位对齐、调试复现与训练稳定性——它在相同权重下能压掉数值实现漂移（但就像[第六篇](/LLM-Training-Pipeline-Part6-RLVR/)讲过的，这并不能消除异步 RL 里的策略版本滞后）。
+- **静默数据损坏（Silent Data Corruption，SDC）**：[Ma 等（2025，arXiv:2502.12340）](https://arxiv.org/abs/2502.12340) 在大规模生产集群上对比健康节点与故障节点证明，硬件静默计算错误不会抛任何异常，却能让训练轨迹悄悄漂向不同最优解，并在其部分微调实验里直接记录到突发 loss spike。如果格 A 换一批机器就不再复现，排查硬件健康（逐机跑确定性自检）和通信链路比翻语料更紧迫。
+- **异步 Checkpoint**：快照很稀疏时（例如每 1,000 步存一次），理论上仍可从更早的快照按原数据顺序确定性地重放前推到目标步，只是要付重算成本且依赖强确定性；如果希望像 PaLM 那样直接加载 spike 前约 100 步的现成状态，保存间隔就得短于回滚窗口。生产训练普遍靠**异步 checkpoint**（先在几秒内把状态拷到主机内存，再由后台进程异步落盘到分布式存储）把高频快照的停顿藏进计算里。
 
-注意「缩小 embedding 梯度」与「给 embedding 参数组单独设更小的学习率」是**两种不同的干预**，不要混成一件事。在 AdamW 下，直接把梯度乘 $$\alpha$$ 会同时缩放写入优化器的一阶矩 $$m_t$$ 和二阶矩 $$v_t$$（当 $$\epsilon$$ 不可忽略或处在历史二阶矩尚未衰减完的过渡步时，实际更新量并不保证按 $$\alpha$$ 同比例缩小，且会改变 embedding 相对全局梯度裁剪的占比）；而单独调低该参数组的学习率则是按固定比例直接缩步长，不改变梯度进入二阶矩的尺度。两者都不要与「整个模型降学习率」混成一步。
+### 6.2 四类数值爆炸，对应四个不同的旋钮
 
-**Attention logit 先炸。** 分数是
+#### 1. Embedding 梯度先于 loss 跳
+
+[GLM-130B §3](https://arxiv.org/abs/2210.02414) 报告了一个经典经验结果：在 FP16 混合精度下，前向保持原值，反传给 embedding 梯度乘以 $$\alpha=0.1$$ 稳住了早期发散，晚阶段再遇发散时进一步调小 $$\alpha$$ 再次稳住；PyTorch 里一行即可实现：`emb = emb * alpha + emb.detach() * (1.0 - alpha)`。
+
+但这里有一个极容易写反的优化器算术：**在 AdamW 下，给梯度乘一个固定正系数 $$\alpha$$，并不会把更新步长缩小到 $$\alpha$$ 倍。** 只要进入 AdamW 的梯度历史始终保持固定比例 $$\tilde{g}_t = \alpha g_t$$（$$\alpha \gt 0$$）、优化器零初始化且忽略 $$\epsilon$$，从第 1 步起一阶矩与二阶矩就会同比例缩放为 $$\tilde{m}_t = \alpha m_t$$、$$\tilde{v}_t = \alpha^2 v_t$$，更新方向里的 $$\alpha$$ 直接抵消（注意：若存在随时间变化的全局梯度裁剪系数，这一恒比例前提就会被打破）：
 
 $$
-\mathrm{score}(q, k) = \frac{q k^{\top}}{\sqrt{d}}
+\frac{\tilde{m}_t}{\sqrt{\tilde{v}_t} + \epsilon} \;\xrightarrow{\epsilon \to 0}\; \frac{\alpha m_t}{\sqrt{\alpha^2 v_t}} = \frac{m_t}{\sqrt{v_t}}
 $$
 
-其中 $$1/\sqrt{d}$$ 假定 $$q$$、$$k$$ 的分量是 $$O(1)$$。向量范数变大时，有效温度按范数的乘积涨，除以 $$\sqrt{d}$$ 补不上。softmax 饱和之后，梯度集中在极少数位置，下一次更新更容易把范数再推高。[ViT-22B](https://arxiv.org/abs/2302.05442) 把这个问题记成 logit 可以长到数万，并在点积前对 query 和 key 做归一化。语言模型里的常见形式是 QK-Norm：仍保留 $$1/\sqrt{d}$$，但先把 $$q$$、$$k$$ 拉回单位量级。
+GLM-130B 报告了反传缩放的效果，没有分别消融下面三种机制。[验算脚本](https://github.com/kakack/kakack.github.io/blob/master/scripts/verify_series_math.py)能复算第 1 项的裁剪系数和第 3 项的恒定梯度过渡例。
+
+1. **降低 embedding 在全局梯度裁剪中的贡献与占比**：全局 $$L_2$$ 范数是 $$\sqrt{\lVert \alpha g_{\mathrm{emb}}\rVert^2 + \lVert g_{\mathrm{rest}}\rVert^2}$$。假如某一步 embedding 梯度范数暴涨到其余层的 10 倍（例如 10 vs 1），在阈值 1.0 的全局裁剪下，不做 shrink 时 embedding 贡献了 $$100 / 101 \approx 99.01\%$$ 的范数平方，把整网其余层的梯度系数压到约 `0.0995`；乘 $$\alpha=0.1$$ 后，embedding 的平方贡献缩小 **100 倍**（从 100 降到 1），它在总范数平方里的占比从 **99.01% 降到 50%**（$$1/2$$），其余层梯度保留系数立刻回到约 `0.7071`，不再被 embedding 一层拖垮。
+2. **FP16 下的溢出防线**：GLM-130B 跑在 FP16 混合精度上，反传乘 0.1 可以把该节点之后继续传递的中间梯度张量拉离 FP16 上界（65,504），配合 loss scaling 减少溢出（当然，如果梯度在到达该节点之前已经上溢成 `inf`，反传缩放本身救不回来）。
+3. **中途调小 $$\alpha$$ 后的短暂过渡步，以及 $$\epsilon$$ 不可忽略区**：以稳态恒定单位梯度 $$g_t = 1.0$$ 为例，中途把 $$\alpha$$ 从 1.0 突然压到 0.1 时，因为二阶矩 $$v_t$$ 衰减慢于一阶矩 $$m_t$$（$$\beta_2 \gt \beta_1$$），分母短时间内仍带着缩放前的较大记忆，因此会产生一段**暂时性的步长回落**，待 $$v_t$$ 追上新尺度后又回到原值（不代表任意波动梯度历史下调小 $$\alpha$$ 都必然回落）；只有当 $$\alpha \sqrt{v_t}$$ 小到能与 $$\epsilon$$（常为 $$10^{-8}$$）比肩时，$$\epsilon$$ 才会持续压小步长。
+
+因此，**Embedding Gradient Shrink** 与 **给 embedding 参数组单独设更小学习率 $$\eta_{\mathrm{emb}} = \alpha \eta$$** 是两种截然不同的机制：前者改变全局裁剪占比与下游低精度动态范围，满足恒比例前提时并不缩稳态步长；后者直接把稳态步长永久压成 $$\alpha$$ 倍，却不改全局裁剪范数里的占比。
+
+#### 2. Attention logit 先炸
+
+注意力分数是 $$\mathrm{score}(q, k) = q k^{\top} / \sqrt{d}$$，其中 $$1/\sqrt{d}$$ 假设 $$q, k$$ 各分量维持在 $$O(1)$$（此时向量范数约为 $$O(\sqrt{d})$$）。一旦分数尺度在训练中漂大，等价于 softmax 的有效温度降低、分布迅速趋近 one-hot——此时不仅容易在低精度点积或指数处触发数值失稳，softmax 对 logits 的雅可比也会趋零，让注意力更新陷入病态。[ViT-22B（附录 B）](https://arxiv.org/abs/2302.05442) 在 8B 实验里记录过注意力 logit 涨到超过 50,000，并提出在点积前对 $$q, k$$ 做归一化——也就是后来被 OLMo 2、Qwen3、GLM-4.5、DeepSeek-V4 广泛采用的 **QK-Norm**。
+
+在 PyTorch 的 AMP（`autocast`）环境下写这段检查代码有一个极易踩的坑：**仅仅对 `q`、`k` 调用 `.float()` 是不够的**——`matmul`（`@`）位于 PyTorch autocast 的可降精度算子表内，外层开着 BF16/FP16 autocast 时，点积会被静默降回低精度并可能在大 $$\gamma$$ 下直接溢出。下面这段省略因果 mask、只检查分数尺度的最小示例显式关闭局部 `autocast`：
 
 ```python
-def qk_norm_scores(q, k, eps=1e-6):
-    # 放在点积之前。这里写成 RoPE 之前：先把向量拉回单位量级，再旋转。
-    # RoPE 是正交变换，不带逐通道缩放时，先旋转再归一化在精确算术下与此可交换；
-    # 带逐通道缩放时两种顺序得到的 q、k 不同。无论哪种，平方和都要在 FP32 里算。
-    def rms(x):
-        x = x.float()
-        return x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps)
+import torch
+import torch.nn.functional as F
 
-    q, k = rms(q), rms(k)
-    # 分数和 softmax 都留在 fp32。写回激活时再 cast 回 bf16。
-    return (q @ k.transpose(-2, -1)) * (q.size(-1) ** -0.5)
+def qk_norm_attention_weights(q, k, gamma_q=None, gamma_k=None, eps=1e-6):
+    # 在点积前按 head 维做 FP32 RMSNorm；通常放在 RoPE 之前（本例省略 causal mask，仅检查分数尺度）。
+    # RoPE 是逐对 2D 正交旋转：无逐通道缩放 (gamma=None) 时，精确算术下先旋转与先归一化可交换，
+    # 但无参数 RMSNorm 会把 q·k/sqrt(d) 严格锁在 [-sqrt(d), sqrt(d)] 内；
+    # 传入可学习逐通道参数 gamma 时，两者通常不可交换（除非一对旋转维共享相同 gamma），并允许模型恢复所需动态范围。
+    def rms_norm(x, gamma):
+        x_fp32 = x.float()
+        y = x_fp32 * torch.rsqrt(x_fp32.pow(2).mean(dim=-1, keepdim=True) + eps)
+        return y if gamma is None else y * gamma.float()
+
+    # 显式关闭当前设备的 autocast，避免外层 AMP 把 FP32 矩阵乘静默降回 BF16/FP16 导致点积溢出。
+    with torch.autocast(device_type=q.device.type, enabled=False):
+        qn = rms_norm(q, gamma_q)
+        kn = rms_norm(k, gamma_k)
+        scores = (qn @ kn.transpose(-2, -1)) * (qn.size(-1) ** -0.5)
+        return F.softmax(scores, dim=-1)
 ```
 
-[Gemma 2](https://arxiv.org/abs/2408.00118) 用的是另一种钳制，不改向量范数，只把已经算出的 logit 压进一个光滑上界：$$\mathrm{cap}\cdot\tanh(x/\mathrm{cap})$$。attention 的 cap 是 50，最终输出 logit 的 cap 是 30。它和 QK-Norm 可以同时存在，但它们改的不是同一个量：一个管点积之前的向量，一个管点积之后的分数。
+围绕注意力 logit，业界还有三种互补或替代的旋钮：
 
-DeepSeek-V3 没有把 Gemma 的 softcap 写进报告。他们写的是：在 MLA 压缩后的隐向量上再加 RMSNorm，并在宽度瓶颈处乘额外的缩放因子。那是同一类「不要让宽度突然变窄的地方把尺度放大」的约束，不能把它复述成 QK-Norm。
+- **[Gemma 2](https://arxiv.org/abs/2408.00118) 的 tanh softcap**：不改点积前的向量范数，而是在算出分数后套一道光滑上界 $$\mathrm{cap}\cdot\tanh(x/\mathrm{cap})$$（注意力 cap 取 50，最终输出 logit cap 取 30）。
+- **[DeepSeek-V3](https://arxiv.org/abs/2412.19437) 的 MLA 隐向量 RMSNorm**：在 MLA 压缩后的低秩隐向量上加 RMSNorm 并在宽度瓶颈处乘额外缩放因子，防止压缩瓶颈把尺度放大。
+- **[Kimi K2/K3](https://arxiv.org/abs/2507.20534) 的 QK-Clip**：第四节已拆过，不改前向计算图，而在优化器更新后检查各头最大 logit；K2 在 MLA 里对越界头的内容 $$q, k$$ 权重乘 $$\sqrt{\gamma}$$、旋转 $$q$$ 乘 $$\gamma$$，共享旋转 $$k$$ 不动，K3 沿用了这套权重裁剪思路。
 
-softmax 用 FP32 计算，解决的是溢出，不是范数增长。GLM 在 FP16 上已经证明：分数一旦超出表示范围，后面的技巧都看不到真实梯度。BF16 或 FP32 softmax 是底线；QK-Norm 和 softcap 才是针对「尺度在漂」的修改。
+排查分数溢出时，我会先把点积和 softmax 一起切到 FP32，关掉这段计算的 autocast，和原实现对跑同一批输入。低精度点积一旦产生 `inf`，后置 FP32 softmax 也救不回来。若 FP32 对照里分数仍持续漂大，再查 QK-Norm、softcap 或 QK-Clip 能否控制分数尺度。
 
-**输出的 $$\log Z$$ 在漂，attention 并没有一起炸。** 交叉熵只看见正确 token 的 logit 与 $$\log Z$$ 的差。所有 logit 一起平移时，概率几乎不变，但 $$\log Z = \mathrm{logsumexp}(z)$$ 可以一直变大，直到溢出。PaLM 加的 z-loss 是
+#### 3. 输出 $$\log Z$$ 漂移，而 attention 正常
+
+交叉熵只看正确 token 的 logit 与 $$\log Z = \mathrm{logsumexp}(z)$$ 之差。把整条词表 logits 同时加上一个大常数，概率分布几乎不变，但 $$\log Z$$ 可以一路漂到数值溢出。PaLM 用的输出层 z-loss 是
 
 $$
-\mathcal{L}_z = 10^{-4} \, \mathbb{E}\!\left[\log^{2} Z\right]
+\mathcal{L}_z = 10^{-4}\,\mathbb{E}\!\left[\log^{2} Z\right]
 $$
 
-它惩罚的是 LM head 的尺度，不是 attention；在 PyTorch 里即 `coef * torch.logsumexp(logits.float(), dim=-1).square().mean()`。系数 $$10^{-4}$$ 是 PaLM 的选择；换一个模型和词表，这个数要跟着 $$\log Z$$ 的尺度重扫。
+在 PyTorch 里即 `coef * torch.logsumexp(logits.float(), dim=-1).square().mean()`。它压的是 LM head 的尺度，不是 attention，也不是 ST-MoE 的 router；系数 $$10^{-4}$$ 是 PaLM 的选择，换模型和词表规模后需要重扫。
+
+#### 4. 门控激活（SwiGLU）的离群放大
+
+这是 2024 年底之后在 FP8 与超高稀疏度 MoE 万亿 token 预训练里暴露得最尖锐的第四类爆炸。SwiGLU 把两个线性投影的结果逐元素相乘（$$\mathrm{SiLU}(xW_g) \odot (xW_u)$$），一旦训练跑过数万亿 token、两路权重在少数通道逐渐对齐，乘积会把通道离群值按二次方放大，既直接打穿 FP8 分块动态范围，也能把路由分支拉进发散。
+
+- **[Fishman 等（2024，arXiv:2409.12517）](https://arxiv.org/abs/2409.12517)** 在万亿 token FP8 训练中定位了这一机理，提出不改变函数语义的逐通道重缩放 **Smooth-SwiGLU** 来消除 FP8 离群尖峰。
+- **[DeepSeek-V4 §4.2.3](https://arxiv.org/abs/2606.19348)** 在超大规模 MoE 预训练中全程启用 **SwiGLU Clamping**（将线性支截断在 $$[-10, 10]$$，门控支设上界 10）；若检测到 spike，则短暂回滚并**临时开启 Anticipatory Routing**——用更早参数 $$\theta(t-\Delta t)$$ 预计算并缓存路由索引、用当前参数 $$\theta(t)$$ 计算特征（启用期间墙钟开销增加约 20%，原文未披露固定 $$\Delta t$$）。报告第 44 页仍将底层失稳机理列为开放问题，因此工程上应把这套做法理解为**有效缓解手段**，而非已证实的因果定理。
+- **[Kimi K3 §2.3](https://arxiv.org/abs/2607.24653)** 在 896 路选 16 路的 LatentMoE 路由分支上遇到内部激活爆炸，解法是在**汇聚路由专家之后、潜空间升维 $$W_{\uparrow}$$ 之前**加入 RMSNorm（式 11–12），并用 **SiTU-GLU** 替代无界 SwiGLU——保留 sigmoid，对 gate 线性因子与 up 分支分别做平滑软截断（$$\beta_1=4, \beta_2=25$$，式 19 逐元素绝对值上界 100）。
 
 ### 6.3 不要先做的两件事
 
-把全局梯度裁剪从 1.0 收到 0.3，或者把峰值学习率砍半，经常能让曲线看起来恢复。它们把更新的幅度按住了，没有告诉你幅度来自坏文档、embedding、attention 还是 FP8 的 scale。一次运行里同时改裁剪、学习率、数据和 Norm，下一次 spike 你仍然不知道是哪一项起了作用。
+遇到不可恢复的发散时，第一时间止损并保全现场 checkpoint 与日志是应该的；真正要避开的，是还没查清根因就把全局梯度裁剪从 1.0 硬收到 0.3、或者把学习率拦腰砍半后直接接着跑完整个阶段。把所有层的步子一起按住，常常能让 loss 曲线看上去立刻变平，却没有回答尖峰究竟来自坏文档、SDC 故障卡、embedding、attention logit、$$\log Z$$ 还是 SwiGLU 离群值。一次事故同时永久改动五个超参，下一次发散你依然盲人摸象。
 
-顺序应该是：日志五项齐全 → 判断是否自行恢复 → 重放，区分「状态×数据」和「数据本身」→ 若某个领先信号已经指向 embedding、attention 或 $$\log Z$$，只改对应的那一个旋钮 → 裁剪和学习率留到这些都对不上的时候，并且一次只动一个。
-
----
-
-## 七、两套公开运行，稳定来自不同的地方
-
-把第四、五、六节收成一次对照。
-
-Llama 3 405B 是 Dense、BF16、长余弦、batch 和序列长度一起加。报告的稳定性结论是：spike 很少，**没有为了发散去做干预**。它没有公开一套 QK-Norm 或 z-loss 的开关列表。能从报告里拿走的工程事实是：早期更小的 batch、以及一个一直衰减到很低的余弦，对这次 405B 运行是够的。8B/70B 的「训得比 compute-optimal 更久」是推理成本决策，不是稳定性技巧。
-
-DeepSeek-V3 是 MoE、FP8 GEMM、常数学习率平台、bias 式负载均衡，再加上 MTP 这条额外损失。敏感算子留在高精度，均衡项几乎不进主 loss。报告的稳定性结论是：**没有不可恢复的 spike，也没有回滚**。预训练 2.664M H800 GPU 小时这个数对应 14.8T token 的预训练本身；第一篇引用的 2.788M 还包含上下文扩展和后训练。不要把两个账本加成一次。
-
-两次运行都稳定，只说明这两份 2024 年的配方在它们自己的运行里没有被迫回滚。更晚的运行也没有停在「BF16、早期小 batch、长余弦」这一组组合上：Kimi K2 换成了 MuonClip（Muon + QK-Clip），因为 Muon 更容易把注意力 logit 打爆。PaLM 和 GLM 写的是更大的模型第一次碰到表示范围和状态耦合时实际发生过的事。第六节的五项日志仍然要留：否则下一次不可恢复的跳变，你分不清该回滚、该隔离文档、该查 FP8，还是该查优化器把 logit 推高了。
+更合理的排障节奏是：先确认五项领先信号与 `batch_digest` 齐全、保全可复现状态，再判断是否自行恢复；若需人工介入，用已校验的 2×2 重放拆清「对照/环境异常」「状态 × 数据」「数据本身」与「状态蓄积」，信号指向哪一层就动对应旋钮，把全局收紧裁剪或永久降 LR 留在最后，且每次只改一项。
 
 ---
 
-## 八、预训练交出去的是一个 base model
+## 七、从 2024 到 2026：不同配方靠什么撑住稳定与吞吐
 
-预训练结束时，模型会续写，还不会按问题回答。问「法国的首都是哪里」，续写「德国的首都是哪里」对语言建模完全合理。SFT 才开始改这个条件，那是第四篇，不是第三篇。
+把前面几节收拢到一张跨代对照表里，可以看到 2024 到 2026 预训练配方的演进主线——**算力效率靠稀疏化与低精度一路向下压，稳定性防线则同步从“稠密 BF16 + 谨慎调日程”演进为结构归一化、优化器约束、门控截断与确定性内核的协同防护**：
 
-留在工程台账上的只有几条硬边界：主监督仍是 shift 后全部有效目标位置（$$z_t \to x_{t+1}$$）上的负对数似然，MoE 的 bias 调节和 MTP 损失都要单独记账，分布式梯度累积须按全局有效目标数 $$N$$ 归一（默认 PyTorch DDP 跨 $$R$$ 卡平均梯度时回传 $$R\cdot S_{k,r}/N$$，若框架已补偿则不得重复乘除）；Scaling 选的是这笔训练 FLOPs 下的参数和 token 搭配，小尺寸训过 compute-optimal 是替线上推理省钱，MoE 不能把 671B 总参数直接丢上稠密的 Chinchilla 轴；学习率一旦进入衰减，数据改动和日程改动就缠在一起，常数平台的价值是把这个决定往后推；Loss spike 先做完整的 2×2「状态 × 数据」重放——只在原状态复现就回滚并跳过该段 batch，跨状态复现才回 manifest 隔离并审计样本（单次不复现不证数据干净），embedding 梯度缩放、独立 LR、attention logit 和 $$\log Z$$ 分别对应不同旋钮。
+<div style="overflow-x:auto" markdown="1">
 
-下一篇接收的是主干训练后段的阶段化 checkpoint（常数平台或衰减窗口），以及第一篇预留的来源、领域、质量、长度标签和可重配数据池。
+| 维度（arXiv 首版月份） | Llama 3 405B（2024-07） | DeepSeek-V3（2024-12） | DeepSeek-V4（2026-04） | Kimi K3（2026-07） |
+|---|---|---|---|---|
+| 架构与规模 | 405B 稠密 | 671B / 37B MoE（1 共享 + 256 选 8） | 混合注意力（CSA/HCA）+ MoE + mHC | 2.8T / 104B LatentMoE（896 选 16） |
+| 预训练语料 | 15.6T token | 14.8T token | 32T（Flash）/ 33T（Pro） | 未披露总 token（重调 tok/param） |
+| 优化器与日程 | AdamW + 长余弦 + batch 爬坡 | AdamW + WSD 平台（10T）+ 两级收尾 | 隐藏矩阵 Muon（8+2 NS）+ 敏感模块 AdamW | 逐头正交化 Muon + 1% warmup 余弦 |
+| 精度策略 | 全程 BF16 | 线性 GEMM 全 E4M3 细粒度 FP8 输入 + FP32 提升累加 + BF16 优化器状态 | 预训练守高位，后训练对路由专家与 CSA 索引器做 QAT | 预训练守高位，自 SFT 起对路由专家做 MXFP4/MXFP8 QAT |
+| 核心稳定防线 | 早期小 batch、长余弦、BF16 | 敏感算子留高精度、bias 路由均衡、MLA 隐向量 RMSNorm | query/KV RMSNorm（不用 QK-Clip）、全程 SwiGLU Clamping、spike 后临时 Anticipatory Routing、确定性 kernel | 权重裁剪、汇聚后/上投影前 RMSNorm、SiTU-GLU、Quantile Balancing |
+
+</div>
+
+开头那八个多百分点，能全算在集群停机头上吗？**不能。** 43% 来自特定配置下的单步测量，34.5% 用的是未拆阶段的模型卡总时长和省略 $$S^2$$ 项的 $$6ND$$ 近似。真要查吞吐掉在哪儿，我会先把同一窗口的 GPU 秒数、有效目标 token 数和每步耗时放在一起。若每步耗时没变，每 1B 有效目标 token 却更费卡，先看每步有多少位置被 padding 和 mask 吃掉了。若有效目标数稳定，耗时却周期性拉长，再把慢步对到 checkpoint 和通信日志上。
+
+预训练收官时，拿到的是具备通用语言与世界知识表征的 base model——它擅长续写，还不会像助手一样按指令作答（那是[第四篇](/LLM-Training-Pipeline-Part4-SFT/)的事）。在进 SFT 之前，还有一个关键的过渡窗口：如果在预算末段同时降低学习率、调高数学与代码数据配比并拉长上下文，究竟该怎样拆出退火、数据升配与长上下文各自的真实收益，又为什么长窗口续训有时反而拖垮短文能力？下一篇进入 [Mid-training](/LLM-Training-Pipeline-Part3-Midtraining/)。
 
 ---
 
 ## 参考资料
 
-- [Kaplan et al., Scaling Laws for Neural Language Models](https://arxiv.org/abs/2001.08361)
-- [Hoffmann et al., Training Compute-Optimal Large Language Models (Chinchilla)](https://arxiv.org/abs/2203.15556)
-- [Chowdhery et al., PaLM](https://arxiv.org/abs/2204.02311)（loss spike 的重放实验与 z-loss）
-- [Zeng et al., GLM-130B](https://arxiv.org/abs/2210.02414)（Embedding Gradient Shrink）
-- [Dehghani et al., Scaling Vision Transformers to 22 Billion Parameters](https://arxiv.org/abs/2302.05442)（QK-Norm）
-- [Hu et al., MiniCPM](https://arxiv.org/abs/2404.06395)（WSD 日程）
-- [Llama 3 Herd of Models](https://arxiv.org/abs/2407.21783)
-- [Gemma 2](https://arxiv.org/abs/2408.00118)（attention / logit soft-cap）
-- [DeepSeek-V3 Technical Report](https://arxiv.org/abs/2412.19437)
-- [OLMo 2](https://arxiv.org/abs/2501.00656)（公开配方中的 QK-Norm 与 z-loss）
-- [Kimi K2](https://arxiv.org/abs/2507.20534)（MuonClip / QK-Clip）
-- [Sardana et al., Beyond Chinchilla-Optimal](https://arxiv.org/abs/2401.00448)（把推理用量放进 scaling law）
-- [Gloeckle et al., Better & Faster LLMs via Multi-token Prediction](https://arxiv.org/abs/2404.19737)（并行多头的多 token 预测）
-- [Zhang et al., How Does Critical Batch Size Scale in Pre-training?](https://arxiv.org/abs/2410.21676)
+- [Kaplan et al., Scaling Laws for Neural Language Models (2020)](https://arxiv.org/abs/2001.08361)
+- [Hoffmann et al., Training Compute-Optimal Large Language Models / Chinchilla (2022)](https://arxiv.org/abs/2203.15556)
+- [Yang et al., Tensor Programs V: Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer / μP (2022)](https://arxiv.org/abs/2203.03466)
+- [Zoph et al., ST-MoE: Designing Stable and Transferable Sparse Expert Models (2022)](https://arxiv.org/abs/2202.08906)（router z-loss）
+- [Chowdhery et al., PaLM (2022)](https://arxiv.org/abs/2204.02311)（loss spike 重放与输出 z-loss）
+- [Zeng et al., GLM-130B (2022)](https://arxiv.org/abs/2210.02414)（Embedding Gradient Shrink）
+- [Dehghani et al., Scaling Vision Transformers to 22 Billion Parameters (2023)](https://arxiv.org/abs/2302.05442)（QK-Norm）
+- [Kosson et al., Rotational Equilibrium: How Weight Decay Balances Learning Across Neural Networks (2023)](https://arxiv.org/abs/2305.17212)
+- [Sardana et al., Beyond Chinchilla-Optimal: Accounting for Inference in Language Model Scaling Laws (2024)](https://arxiv.org/abs/2401.00448)
+- [Hu et al., MiniCPM (2024)](https://arxiv.org/abs/2404.06395)（WSD 学习率日程）
+- [Gloeckle et al., Better & Faster LLMs via Multi-token Prediction (2024)](https://arxiv.org/abs/2404.19737)
+- [Hägele et al., Scaling Laws and Compute-Optimal Training Beyond Fixed Training Durations (2024)](https://arxiv.org/abs/2405.18392)（WSD `1 - sqrt` 冷却）
+- [Everett et al., Scaling Exponents Across Parameterizations and Optimizers (2024)](https://arxiv.org/abs/2407.05872)（$$\mu\mathrm{P}$$ 与标准参数化逐层学习率对比）
+- [Llama 3 Herd of Models (2024)](https://arxiv.org/abs/2407.21783) 与 [Meta Llama 3.1 405B Model Card](https://huggingface.co/meta-llama/Llama-3.1-405B#hardware-and-software)
+- [Gemma 2 (2024)](https://arxiv.org/abs/2408.00118)（Peri-LN 与 attention/logit soft-cap）
+- [Fishman et al., Scaling FP8 training to trillion-token LLMs (2024)](https://arxiv.org/abs/2409.12517)（Smooth-SwiGLU）
+- [Zhang et al., How Does Critical Batch Size Scale in Pre-training? (2024)](https://arxiv.org/abs/2410.21676)
+- [DeepSeek-V3 Technical Report (2024)](https://arxiv.org/abs/2412.19437)
+- [OLMo 2 (2025)](https://arxiv.org/abs/2501.00656)（Post-Norm 变体与 QK-Norm）
+- [Ma et al., Understanding Silent Data Corruption in LLM Training (2025)](https://arxiv.org/abs/2502.12340)
+- [Liu et al., Muon is Scalable for LLM Training / Moonlight (2025)](https://arxiv.org/abs/2502.16982)
+- [Qwen3 Technical Report (2025)](https://arxiv.org/abs/2505.09388)
+- [Kimi K2 (2025)](https://arxiv.org/abs/2507.20534)（MuonClip / QK-Clip）
+- [GLM-4.5 (2025)](https://arxiv.org/abs/2508.06471)（Muon + QK-Norm）
+- [Wen et al., Fantastic Pretraining Optimizers and Where to Find Them (ICLR 2026)](https://arxiv.org/abs/2509.02046)
+- [NVIDIA, Pretraining Large Language Models with NVFP4 (2025)](https://arxiv.org/abs/2509.25149)
+- [DeepSeek-V4 Technical Report (2026)](https://arxiv.org/abs/2606.19348)
+- [Kimi K3 Technical Report (2026)](https://arxiv.org/abs/2607.24653)

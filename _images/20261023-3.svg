@@ -58,8 +58,8 @@
   <rect class="orange" x="666" y="306" width="468" height="54" rx="12"/>
   <text class="on" x="900" y="340">失控 2：熵坍缩（只看 pass@1 会漏检）</text>
 
-  <text class="label" x="900" y="402">典型指纹：解法坍缩成少数路径</text>
-  <text class="small" x="900" y="432">pass@1 暂时持平或微涨，但大 k 下的 pass@k 先掉</text>
+  <text class="label" x="900" y="402">排查线索：解法多样性是否收窄</text>
+  <text class="small" x="900" y="432">熵下降不必然导致 pass@k 掉点；按题对照 pass@1 与大 k 的 pass@k</text>
   <text class="small" x="900" y="462">关于 RL 是否真正扩宽推理边界，两组证据并列：</text>
 
   <rect class="ivory" x="666" y="492" width="468" height="122" rx="14"/>

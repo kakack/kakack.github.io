@@ -55,15 +55,16 @@
   <text class="small" x="728" y="460">规则验证器驱动</text>
   <text class="small" x="728" y="488">强化数学与代码推理</text>
 
-  <rect class="blue" x="890" y="378" width="256" height="148" rx="18"/>
-  <text class="on" x="1018" y="428">3. 拒绝采样造数</text>
-  <text class="sd" x="1018" y="460">从 RL checkpoint 筛推理轨迹</text>
-  <text class="sd" x="1018" y="488">+ 汇总写作/问答通用数据</text>
+  <rect class="blue" x="890" y="378" width="242" height="148" rx="18"/>
+  <text class="on" x="1011" y="428">3. 拒绝采样造数</text>
+  <text class="sd" x="1011" y="460">从 RL checkpoint 筛推理轨迹</text>
+  <text class="sd" x="1011" y="488">+ 汇总写作/问答通用数据</text>
 
-  <rect class="ivory" x="1194" y="378" width="218" height="148" rx="18"/>
-  <text class="label" x="1303" y="428">4. 第二轮 SFT</text>
-  <text class="small" x="1303" y="460">合并推理与非推理</text>
-  <text class="small" x="1303" y="488">恢复全领域可用性</text>
+  <rect class="ivory" x="1202" y="378" width="214" height="148" rx="18"/>
+  <text class="label" x="1309" y="424">4. 第二轮 SFT</text>
+  <text class="small" x="1309" y="454">权重重启自 V3-Base</text>
+  <text class="small" x="1309" y="482">用 80 万样本训 2–3 epoch</text>
+  <text class="small" x="1309" y="508">恢复全领域可用性</text>
 
   <rect class="orange" x="1460" y="378" width="288" height="148" rx="20"/>
   <text class="on" x="1604" y="428">5. 全场景 RL → R1</text>
@@ -71,23 +72,27 @@
   <text class="sd" x="1604" y="488">一般场景对齐有用性与安全</text>
 
   <!-- Flows -->
+  <path class="feedback" d="M1011 526V596" marker-end="url(#arrow)"/>
+  <path class="feedback" d="M1604 526V596" marker-end="url(#arrow)"/>
+  <!-- Ivory halo at crossing so weight line stays visually separate -->
+  <path d="M995 562H1027" fill="none" stroke="#FAF9F5" stroke-width="12"/>
   <g class="flow" marker-end="url(#arrow)">
     <path d="M268 334C306 334 300 214 342 214"/>
     <path d="M942 214H1016"/>
     <path d="M268 410C302 410 306 452 342 452"/>
     <path d="M566 452H614"/>
     <path d="M842 452H890"/>
-    <path d="M1146 452H1194"/>
-    <path d="M1412 452H1460"/>
+    <path d="M1132 452H1202"/>
+    <path d="M1416 452H1460"/>
+    <path d="M160 442V562H1309V526"/>
   </g>
+  <text class="small" x="580" y="552">权重来源：直接从 V3-Base 重新初始化（不继承第 2 步 RL 权重）</text>
+  <text class="small" x="1167" y="438">轨迹数据</text>
 
   <!-- Distillation & Data回流 callout at bottom -->
   <rect class="green" x="342" y="596" width="1406" height="92" rx="18"/>
   <text class="on" x="1045" y="636">模块回流兑现：第 3 步把 RL 产出的轨迹变成第二轮 SFT 资产；训完的 R1 轨迹还可继续向小模型蒸馏（接第八篇）</text>
   <text class="sd" x="1045" y="668">印证第一篇总图：SFT、偏好与 RL 并非单向串行过一遍，而是靠模型合成数据与验证门禁多轮交替</text>
-
-  <path class="feedback" d="M1018 526V596" marker-end="url(#arrow)"/>
-  <path class="feedback" d="M1604 526V596" marker-end="url(#arrow)"/>
 
   <text class="note" x="52" y="742">实线是阶段推进主流程，虚线是模型产出的数据向后续 SFT 或蒸馏资产沉淀。把 R1 简化成「做一次 GRPO」会漏掉中间两轮 SFT 与数据回流。</text>
 </svg>

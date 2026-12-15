@@ -13,11 +13,12 @@
       .grad{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:10 9;stroke-linecap:round;stroke-linejoin:round}
       .title{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:34px;fill:#141413}
       .head{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:21px;fill:#141413}
-      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#141413;text-anchor:middle}
-      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:18px;fill:#FAF9F5;text-anchor:middle}
-      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#141413;text-anchor:middle}
-      .sd{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:14px;fill:#FAF9F5;text-anchor:middle}
-      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:16px;fill:#141413}
+      .label{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:19px;fill:#141413;text-anchor:middle}
+      .on{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:600;font-size:19px;fill:#FAF9F5;text-anchor:middle}
+      .small{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#141413;text-anchor:middle}
+      .sd{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:15px;fill:#FAF9F5;text-anchor:middle}
+      .eq{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:700;font-size:17px;fill:#141413;text-anchor:middle}
+      .note{font-family:Poppins,'Hiragino Sans GB','PingFang SC',sans-serif;font-weight:500;font-size:17px;fill:#141413}
     </style>
     <marker id="arrow" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M2 2L14 8L2 14" fill="none" stroke="#141413" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -28,79 +29,83 @@
   <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
 
   <!-- Left Panel: FP8 GEMM Zone -->
-  <rect class="ivory" x="52" y="114" width="848" height="632" rx="24"/>
-  <text class="head" x="88" y="160">FP8 计算区：仅限线性层的三个矩阵乘（GEMM）</text>
+  <rect class="ivory" x="52" y="114" width="848" height="636" rx="24"/>
+  <text class="head" x="88" y="158">FP8 计算区：仅限线性层的三个矩阵乘（FP8 E4M3 输入 → BF16/FP32 输出）</text>
 
-  <rect class="blue" x="88" y="192" width="366" height="108" rx="18"/>
-  <text class="on" x="271" y="236">激活与梯度输入（FP8）</text>
-  <text class="sd" x="271" y="268">按 1×128 细粒度分块缩放</text>
+  <rect class="blue" x="88" y="186" width="366" height="104" rx="18"/>
+  <text class="on" x="271" y="228">激活 X 与输出梯度 dY（E4M3）</text>
+  <text class="sd" x="271" y="260">按 1×128 在线细粒度分块缩放</text>
 
-  <rect class="blue" x="498" y="192" width="366" height="108" rx="18"/>
-  <text class="on" x="681" y="236">计算权重副本（FP8）</text>
-  <text class="sd" x="681" y="268">按 128×128 分块缩放（防离群值撑爆）</text>
+  <rect class="blue" x="498" y="186" width="366" height="104" rx="18"/>
+  <text class="on" x="681" y="228">计算权重副本 W（E4M3）</text>
+  <text class="sd" x="681" y="260">按 128×128 在线分块缩放</text>
 
-  <!-- 3 GEMMs -->
-  <rect class="ivory" x="88" y="366" width="238" height="112" rx="16"/>
-  <text class="label" x="207" y="414">前向 Fprop</text>
-  <text class="small" x="207" y="444">FP8 输入矩阵乘</text>
+  <!-- Unified GEMM container to avoid crossing projection arrows -->
+  <rect class="panel" x="88" y="344" width="776" height="150" rx="18"/>
+  <text class="small" x="476" y="370">对线性层 Y = X · W，三个 GEMM 均吃 E4M3 输入、写回 BF16/FP32 输出</text>
 
-  <rect class="ivory" x="357" y="366" width="238" height="112" rx="16"/>
+  <rect class="ivory" x="108" y="384" width="232" height="94" rx="14"/>
+  <text class="label" x="224" y="414">前向 Fprop</text>
+  <text class="eq" x="224" y="440">Y = X · W</text>
+  <text class="small" x="224" y="464">输出 BF16 / FP32</text>
+
+  <rect class="ivory" x="360" y="384" width="232" height="94" rx="14"/>
   <text class="label" x="476" y="414">激活梯度 Dgrad</text>
-  <text class="small" x="476" y="444">FP8 反传激活梯度</text>
+  <text class="eq" x="476" y="440">dX = dY · Wᵀ</text>
+  <text class="small" x="476" y="464">输出 BF16 / FP32</text>
 
-  <rect class="ivory" x="626" y="366" width="238" height="112" rx="16"/>
-  <text class="label" x="745" y="414">权重梯度 Wgrad</text>
-  <text class="small" x="745" y="444">FP8 算当前层权重梯度</text>
+  <rect class="ivory" x="612" y="384" width="232" height="94" rx="14"/>
+  <text class="label" x="728" y="414">权重梯度 Wgrad</text>
+  <text class="eq" x="728" y="440">dW = Xᵀ · dY</text>
+  <text class="small" x="728" y="464">输出 BF16 / FP32</text>
 
   <!-- High-precision accumulation -->
-  <rect class="green" x="88" y="548" width="776" height="118" rx="18"/>
-  <text class="on" x="476" y="596">累加器抬回高精度（Tensor Core 累加后输出高精度张量）</text>
-  <text class="sd" x="476" y="630">在 V2-Lite / V2 规模约 1T token 对照验证中，相对 BF16 的 loss 误差低于 0.25%</text>
+  <rect class="green" x="88" y="548" width="776" height="122" rx="18"/>
+  <text class="on" x="476" y="596">每累加 128 元素（4 次 WGMMA 指令）抬回 FP32 寄存器乘回缩放因子</text>
+  <text class="sd" x="476" y="632">绕开 H800 Tensor Core 约 14-bit 尾数累加截断；16B/1.33T 与 230B/0.9T 对照误差 &lt; 0.25%</text>
 
-  <text class="small" x="476" y="712">故障分界：同一 batch 换机器或换集合通信实现就不出 NaN → 先查分块缩放、累加与 all-to-all</text>
+  <text class="small" x="476" y="716">故障分界：同一 batch 换机器或换集合通信实现就不出 NaN → 先查分块缩放、累加与 all-to-all</text>
 
   <g class="flow" marker-end="url(#arrow)">
-    <path d="M230 300V366"/>
-    <path d="M310 300C340 330 430 330 460 366"/>
-    <path d="M640 300C600 330 520 330 492 366"/>
-    <path d="M725 300V366"/>
-    <path d="M207 478V548"/>
-    <path d="M476 478V548"/>
-    <path d="M745 478V548"/>
+    <path d="M271 290V344"/>
+    <path d="M681 290V344"/>
+    <path d="M224 494V548"/>
+    <path d="M476 494V548"/>
+    <path d="M728 494V548"/>
   </g>
 
   <!-- Right Panel: BF16 / FP32 Preserved Zone -->
-  <rect class="ivory" x="952" y="114" width="796" height="632" rx="24"/>
-  <text class="head" x="988" y="160">高精度保留区：保持原 BF16 或 FP32 不降精度</text>
+  <rect class="ivory" x="952" y="114" width="796" height="636" rx="24"/>
+  <text class="head" x="988" y="158">高精度保留区：保持原 BF16 或 FP32 不降精度</text>
 
-  <rect class="ivory" x="988" y="192" width="346" height="94" rx="16"/>
-  <text class="label" x="1161" y="232">Embedding 与输出头</text>
-  <text class="small" x="1161" y="262">词表与 Logits 边界保持高精度</text>
+  <rect class="ivory" x="988" y="186" width="346" height="96" rx="16"/>
+  <text class="label" x="1161" y="226">Embedding 与输出头</text>
+  <text class="small" x="1161" y="258">词表与 Logits 边界保持高精度</text>
 
-  <rect class="ivory" x="1366" y="192" width="346" height="94" rx="16"/>
-  <text class="label" x="1539" y="232">MoE 门控（Router）</text>
-  <text class="small" x="1539" y="262">路由打分与分发对精度敏感</text>
+  <rect class="ivory" x="1366" y="186" width="346" height="96" rx="16"/>
+  <text class="label" x="1539" y="226">MoE 门控（Router）</text>
+  <text class="small" x="1539" y="258">路由打分与分发对精度敏感</text>
 
-  <rect class="ivory" x="988" y="310" width="346" height="94" rx="16"/>
-  <text class="label" x="1161" y="350">Norm（RMSNorm / LN）</text>
-  <text class="small" x="1161" y="380">均值方差归约保持高精度</text>
+  <rect class="ivory" x="988" y="306" width="346" height="96" rx="16"/>
+  <text class="label" x="1161" y="346">Norm（RMSNorm / LN）</text>
+  <text class="small" x="1161" y="378">均值方差归约保持高精度</text>
 
-  <rect class="ivory" x="1366" y="310" width="346" height="94" rx="16"/>
-  <text class="label" x="1539" y="350">Attention 算子</text>
-  <text class="small" x="1539" y="380">指数位与 FP32 同宽，抑制分数溢出</text>
+  <rect class="ivory" x="1366" y="306" width="346" height="96" rx="16"/>
+  <text class="label" x="1539" y="346">Attention 算子</text>
+  <text class="small" x="1539" y="378">指数位与 FP32 同宽，抑制分数溢出</text>
 
   <!-- Persistent Optimizer & Master Weights -->
-  <rect class="blue" x="988" y="476" width="724" height="190" rx="20"/>
+  <rect class="blue" x="988" y="476" width="724" height="194" rx="20"/>
   <text class="on" x="1350" y="524">常驻高精度状态（可训练）</text>
-  <text class="sd" x="1350" y="558">FP32 Master Weight  |  高精度权重梯度存储  |  AdamW 动量与二阶矩</text>
-  <rect class="orange" x="1080" y="584" width="540" height="54" rx="14"/>
-  <text class="on" x="1350" y="618">优化器在高精度状态上更新，每步量化写回计算权重</text>
+  <text class="sd" x="1350" y="560">FP32 Master Weight 与梯度累积  |  BF16 AdamW 一二阶矩</text>
+  <rect class="orange" x="1064" y="588" width="572" height="56" rx="14"/>
+  <text class="on" x="1350" y="623">优化器在高精度状态上更新，每步分块量化写回计算权重</text>
 
   <!-- Cross-panel gradient & weight writeback routed cleanly through center alley x=926 -->
-  <path class="grad" d="M864 607H988" marker-end="url(#arrow)"/>
-  <text class="small" x="926" y="592">Wgrad</text>
-  <path class="flow" d="M988 524H926V246H864" marker-end="url(#arrow)"/>
-  <text class="small" x="1152" y="454">高精度更新后，经分块量化写回计算权重</text>
+  <path class="grad" d="M864 609H988" marker-end="url(#arrow)"/>
+  <text class="small" x="926" y="594">dW</text>
+  <path class="flow" d="M988 524H926V238H864" marker-end="url(#arrow)"/>
+  <text class="small" x="1170" y="450">高精度更新后，经分块量化写回计算权重 W</text>
 
-  <text class="note" x="52" y="798">实线是前向计算与权重写回，虚线是回传给常驻状态的梯度。FP8 省掉的是三大线性矩阵乘带宽与算力，敏感算子和主权重不跟着降级。</text>
+  <text class="note" x="52" y="800">实线是前向计算与权重写回，虚线是回传给常驻状态的梯度 dW。FP8 省掉的是三大线性矩阵乘输入带宽与算力，敏感算子和主权重不降级。</text>
 </svg>

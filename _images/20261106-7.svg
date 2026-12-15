@@ -38,19 +38,22 @@
   <text class="small" x="490.0" y="377">Sigmoid(u · e)</text>
   <path class="flow" d="M272 355H350" marker-end="url(#arrow)"/>
   <polygon points="850,136 1000,220 850,304 700,220" class="green"/>
-  <text class="on" x="850" y="216">Top-8 选择</text>
-  <text class="sd" x="850" y="242">比较 s + b</text>
+  <text class="on" x="850" y="210">分组 Top-8 选人</text>
+  <text class="sd" x="850" y="236">8 组选 4，比 s+b</text>
   <rect class="ivory" x="730" y="400" width="240" height="100" rx="18"/>
   <text class="label" x="850.0" y="444">门控值 g</text>
-  <text class="small" x="850.0" y="472">选中者之间归一化 s</text>
+  <text class="small" x="850.0" y="472">原始 s 归一化 × 2.5</text>
   <path class="flow" d="M630 330C655 330 655 220 676 220H696" marker-end="url(#arrow)"/>
   <path class="flow" d="M630 380C680 380 680 450 730 450" marker-end="url(#arrow)"/>
   <path class="flow" d="M850 304V400" marker-end="url(#arrow)"/>
   <text class="lsmall" x="866" y="356">谁被选中</text>
   <rect class="ivory" x="1090" y="400" width="280" height="100" rx="18"/>
   <text class="label" x="1230.0" y="444">8 个路由专家</text>
-  <text class="small" x="1230.0" y="472">输出乘各自的 g</text>
+  <text class="small" x="1230.0" y="472">接收 u，输出乘各自 g</text>
   <path class="flow" d="M970 450H1090" marker-end="url(#arrow)"/>
+  <text class="small" x="1030" y="436">选择与加权</text>
+  <path class="flow" d="M232 410V550H1230V500" marker-end="url(#arrow)"/>
+  <text class="small" x="1030" y="538">数据输入 u</text>
   <rect class="orange" x="1490" y="395" width="258" height="110" rx="18"/>
   <text class="on" x="1619.0" y="444">这一层的输出 h</text>
   <text class="sd" x="1619.0" y="472">u + 共享 + 路由</text>
@@ -70,7 +73,7 @@
   <path class="flow" d="M1370 220H1490" marker-end="url(#arrow)"/>
   <path class="grad" d="M1619 170C1619 110 850 100 850 136" marker-end="url(#arrow)"/>
   <text class="lsmall" x="1150" y="152">只改「谁被选中」</text>
-  <text class="note" x="52" y="830">实线是前向，虚线表示反馈。bias 那条虚线不是梯度：它在优化器之外按负载更新，只进 Top-k 的比较，不乘进输出。</text>
-  <text class="note" x="52" y="864">梯度的落点从图上读：未被选中的专家 g 为 0，这个 token 对它没有梯度；选中的专家经 FFN 参数和门控值两路收到梯度。</text>
-  <text class="note" x="52" y="898">亲和分公式、Top-8、共享专家与 bias 的更新规则来自 DeepSeek-V3 技术报告。</text>
+  <text class="note" x="52" y="830">实线是前向数据流与路由选择，虚线表示反馈。bias 不进计算图，按每步负载在优化器外更新，只进分组 Top-8 比较。</text>
+  <text class="note" x="52" y="864">梯度须区分 FFN 与门控参数：未选中的专家 FFN 不收该 token 主损失梯度；选中专家经 FFN 参数和 g 两路更新（序列均衡项仍可作用于中心 e）。</text>
+  <text class="note" x="52" y="898">亲和分公式、分组 Top-8（训练部署限 ≤4 节点）、缩放因子 2.5 与 bias 规则来自 DeepSeek-V3 技术报告及官方 Gate.forward 实现。</text>
 </svg>

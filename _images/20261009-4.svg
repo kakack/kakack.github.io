@@ -69,7 +69,7 @@
   <text class="small" x="610.0" y="547">用基线降方差与偏差-方差折中</text>
   <rect class="ivory" x="868" y="470" width="320" height="110" rx="18"/>
   <text class="label" x="1028.0" y="519">每个位置的优势</text>
-  <text class="small" x="1028.0" y="547">Critic 估不准会引入噪声与偏差</text>
+  <text class="small" x="1028.0" y="547">λ &lt; 1 时自举可能引入偏差</text>
   <rect class="ivory" x="1286" y="470" width="300" height="110" rx="18"/>
   <text class="label" x="1436.0" y="519">PPO 裁剪目标</text>
   <text class="small" x="1436.0" y="547">π_θ 相对采样旧策略 π_old</text>

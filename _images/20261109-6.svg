@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 860" role="img" aria-labelledby="title desc">
   <title id="title">长上下文三道评估关卡与短任务回退归因</title>
-  <desc id="desc">上半部分展示长文档 PPL、NIAH 升级门与 RULER 多任务验收三道不可互相替代的关卡；下半部分展示短任务掉点时先换回旧 RoPE 测短序列区分位置问题与长文升采样配比偏移。</desc>
+  <desc id="desc">上半部分展示长文档 PPL、NIAH 升级门与 RULER 多任务验收三道不可互相替代的关卡；下半部分展示短任务掉点时先换回旧 RoPE 测短序列，再做四分支对照区分位置与配比的影响。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -31,14 +31,14 @@
 
   <rect class="ivory" x="52" y="150" width="504" height="184" rx="20"/>
   <text class="label" x="304" y="198">第一道：长文档验证 PPL</text>
-  <text class="small" x="304" y="232">全序列位置平均，局部预测占绝大多数</text>
+  <text class="small" x="304" y="232">有效位置平均负对数似然再取指数</text>
   <text class="small" x="304" y="262">职责：只看续训数值是否平稳在正轨</text>
   <text class="small" x="304" y="294">盲区：PPL 下降 ≠ 远距离检索已建立</text>
 
   <rect class="green" x="648" y="150" width="504" height="184" rx="20"/>
   <text class="on" x="900" y="198">第二道：每级升级 Gate（NIAH + 短任务）</text>
-  <text class="sd" x="900" y="232">PPL 与 NIAH 背离时，优先信 NIAH</text>
-  <text class="sd" x="900" y="262">职责：每个台阶快速否决，短任务完全恢复才升</text>
+  <text class="sd" x="900" y="232">用 NIAH 单独检查远处证据的检索</text>
+  <text class="sd" x="900" y="262">按事前约定的短任务门槛决定是否升级</text>
   <text class="sd" x="900" y="294">盲区：单针全绿 ≠ 复杂长文推理可用</text>
 
   <rect class="orange" x="1244" y="150" width="504" height="184" rx="20"/>
@@ -68,13 +68,13 @@
   <rect class="ivory" x="1028" y="432" width="720" height="132" rx="20"/>
   <text class="label" x="1388" y="476">分数恢复 → 线索：权重对推理位置配置敏感</text>
   <text class="small" x="1388" y="510">不能单独证明训练回退全由 RoPE 引起，须配合同起点四分支对照拆清位置与数据</text>
-  <text class="small" x="1388" y="538">若确认位置分辨率代价：缩单步扩展跨度、分频段插值、核查 YaRN 温度项</text>
+  <text class="small" x="1388" y="538">核对内核实际使用的位置和相位，再查分频缩放与乘子 m</text>
 
   <!-- Branch B: Data / Implicit Mixture Shift -->
   <rect class="blue" x="1028" y="606" width="720" height="150" rx="20"/>
-  <text class="on" x="1388" y="652">分数未恢复 → 长文升采样带来隐形配比偏移（查 Manifest）</text>
-  <text class="sd" x="1388" y="686">指纹：所有短任务普遍下滑；书籍/论文/仓库挤占了短网页、对话与指令风格文本</text>
-  <text class="sd" x="1388" y="718">旋钮：拉第一篇来源/领域标签做对照表 → 用 Packing 补回短文档或纳入领域回归 Gate</text>
+  <text class="on" x="1388" y="652">分数未恢复 → 继续查来源配比、训练状态与位置适应</text>
+  <text class="sd" x="1388" y="686">排查：查 manifest 来源/领域占比差（书籍/论文是否挤占短网页、对话与指令）</text>
+  <text class="sd" x="1388" y="718">结合同起点四分支对照（S₁–S₄）与非劣下界，拆清数据配比偏移与位置适应交互</text>
 
   <path class="flow" d="M408 584H478" marker-end="url(#arrow)"/>
   <path class="flow" d="M908 548C964 548 968 498 1028 498" marker-end="url(#arrow)"/>

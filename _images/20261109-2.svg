@@ -37,7 +37,7 @@
   <text class="small" x="900" y="178">40B token，学习率线性降到 0</text>
 
   <rect class="ivory" x="640" y="248" width="520" height="110" rx="22"/>
-  <text class="label" x="900" y="290">对照组：100% 默认 mix</text>
+  <text class="label" x="900" y="290">对照组：100% 默认 mix（复现建议）</text>
   <text class="small" x="900" y="322">同样 40B token，同一条日程</text>
 
   <path class="flow" d="M1160 159C1232 159 1278 175 1340 175" marker-end="url(#arrow)"/>
@@ -45,7 +45,7 @@
 
   <polygon points="1430,120 1610,231 1430,342 1250,231" class="green"/>
   <text class="on" x="1430" y="218">冻结评测集</text>
-  <text class="sd" x="1430" y="246">差值 = 数据的功</text>
+  <text class="sd" x="1430" y="246">分差估计换数据的收益</text>
 
   <path class="flow" d="M1430 342V420" marker-end="url(#arrow)"/>
   <rect class="orange" x="1180" y="420" width="500" height="100" rx="22"/>
@@ -53,12 +53,12 @@
   <text class="sd" x="1430" y="490">记入 manifest，可回退</text>
 
   <rect class="ivory" x="52" y="420" width="1020" height="208" rx="22" stroke-dasharray="10 8"/>
-  <text class="label" x="562" y="470">同一协议的常设版本：OLMo 2 microanneal</text>
+  <text class="label" x="562" y="470">用短退火筛选数据：OLMo 2 microanneal</text>
   <text class="small" x="562" y="506">候选数据入 Dolmino 混合之前，先过小规模退火实验这道关卡</text>
   <text class="small" x="562" y="538">再加一层：同配比、不同数据顺序多跑几次，权重平均（souping）</text>
-  <text class="small" x="562" y="570">前提是第一篇的确定性 shuffle——顺序不可复现，souping 就控制不住自变量</text>
+  <text class="small" x="562" y="570">记录各分支的种子与数据顺序，便于复现和定位异常</text>
 
-  <text class="note" x="52" y="700">40B token、30% 权重、50% 进度，都来自 Llama 3 技术报告；日程、token 数、初始化全部相同，唯一的自变量是数据。</text>
-  <text class="note" x="52" y="736">报告另有独立污染实验：把 GSM8K/MATH 训练集放进退火，8B 验证集升 24.0%/6.4%，405B 可忽略；与 40B 探针不是同一实验。</text>
+  <text class="note" x="52" y="700">40B token、30% 权重、50% 进度来自 Llama 3 技术报告，100% 默认 mix 对照为受控复现建议；唯一自变量是数据。</text>
+  <text class="note" x="52" y="736">相邻段落另有独立训练集退火实验：GSM8K/MATH 训练集进退火后 8B 升 24.0%/6.4%、405B 可忽略；与 40B 探针不是同一实验。</text>
   <text class="note" x="52" y="772">正式退火不含常用 benchmark 训练集；小模型退火筛出的结论仍要在目标尺度复核，并严守冻结评测集与去污染。</text>
 </svg>

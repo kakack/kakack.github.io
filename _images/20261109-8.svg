@@ -39,7 +39,7 @@
   <circle cx="440" cy="240" r="10" fill="#D97757" stroke="#141413" stroke-width="3"/>
   <text class="lsmall" x="360" y="216">分支点：学习率还在高位</text>
   <text class="lsmall" x="470" y="360">续训分支</text>
-  <text class="lsmall" x="130" y="510">不需要重新 warmup，已收敛的权重不会被重新搅动</text>
+  <text class="lsmall" x="130" y="510">从高位平台直接分支，无需从低谷重新 warmup</text>
   <rect class="panel" x="928" y="108" width="820" height="440" rx="26"/>
   <text class="head" x="960" y="154">主干是余弦：从末端接</text>
   <path class="thin" d="M986 470H1706"/>
@@ -55,12 +55,12 @@
   <text class="label" x="312.0" y="634">通用切片上的 backward transfer</text>
   <text class="small" x="312.0" y="662">续训后减续训前</text>
   <rect class="ivory" x="640" y="590" width="520" height="100" rx="18"/>
-  <text class="label" x="900.0" y="634">通用文本上相对 base 的 KL</text>
+  <text class="label" x="900.0" y="634">通用文本前向 KL（base ‖ 续训）</text>
   <text class="small" x="900.0" y="662">不依赖任何 benchmark</text>
   <polygon points="1470,574 1670,640 1470,706 1270,640" class="green"/>
   <text class="on" x="1470" y="636">看走势</text>
-  <text class="sd" x="1470" y="662">先掉后回，或一路往下</text>
+  <text class="sd" x="1470" y="662">分清分布漂移与得分回退</text>
   <path class="flow" d="M572 640H640" marker-end="url(#arrow)"/>
   <path class="flow" d="M1160 640H1270" marker-end="url(#arrow)"/>
-  <text class="note" x="52" y="752">曲线是示意。虚线表示可选的续训路径。两个审计量在续训开始前先在 base checkpoint 上算基线，再随续训 token 数画出来。</text>
+  <text class="note" x="52" y="752">曲线是示意。虚线表示可选的续训路径。续训开始前以 base 为参照，任务分差与 KL 都从零开始。</text>
 </svg>

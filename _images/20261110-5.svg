@@ -90,12 +90,12 @@
   <text class="on" x="1478" y="398">位置编码是哪一种</text>
   <rect class="ivory" x="1240" y="500" width="230" height="110" rx="18"/>
   <text class="label" x="1355.0" y="535">相对位置（RoPE）</text>
-  <text class="small" x="1355.0" y="563">平移不改变分数</text>
-  <text class="small" x="1355.0" y="587">重置是卫生习惯</text>
+  <text class="small" x="1355.0" y="563">频率固定且可见关系不变</text>
+  <text class="small" x="1355.0" y="587">检查平移前后的分数</text>
   <rect class="ivory" x="1486" y="500" width="230" height="110" rx="18"/>
   <text class="label" x="1601.0" y="535">绝对位置</text>
-  <text class="small" x="1601.0" y="563">后段样本只见过大位置</text>
-  <text class="small" x="1601.0" y="587">必须重置</text>
+  <text class="small" x="1601.0" y="563">偏移会改变输入表示</text>
+  <text class="small" x="1601.0" y="587">匹配单跑时重置</text>
   <path class="flow" d="M1400 440L1370 500" marker-end="url(#arrow)"/>
   <path class="flow" d="M1556 440L1590 500" marker-end="url(#arrow)"/>
   <text class="lsmall" x="1240" y="648">V3 报告没写 SFT 打包是否重置位置</text>

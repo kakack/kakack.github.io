@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 780" role="img" aria-labelledby="title desc">
   <title id="title">RoPE 波长分组与 YaRN 注意力温度缩放</title>
-  <desc id="desc">按每对维度的旋转波长相对原训练长度分组：短波长高频不动，过渡带平滑混合，长波长低频插值；同时在 Query 与 Key 缓存上乘温度因子。</desc>
+  <desc id="desc">按每对维度的旋转波长相对原训练长度分组：短波长高频不动，过渡带平滑混合，长波长低频插值；DeepSeek-V3 仅在 64 维旋转子空间分频，整个注意力点积乘以 m²。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -50,7 +50,7 @@
 
   <rect class="ivory" x="418" y="316" width="300" height="236" rx="18"/>
   <text class="label" x="568" y="366">中频平滑过渡带</text>
-  <text class="small" x="568" y="400">波长接近原训练长度量级</text>
+  <text class="small" x="568" y="400">L/32 到 L（示例阈值）</text>
   <text class="small" x="568" y="432">避免硬切造成频谱跳变</text>
   <rect class="blue" x="442" y="468" width="252" height="56" rx="12"/>
   <text class="on" x="568" y="502">线性 Ramp 平滑混合</text>
@@ -58,31 +58,31 @@
   <rect class="orange" x="774" y="316" width="324" height="236" rx="18"/>
   <text class="on" x="936" y="366">低频长波长区（波长 &gt; L）</text>
   <text class="sd" x="936" y="400">原训练期内连一圈都没转满</text>
-  <text class="sd" x="936" y="432">直接外推时最先出现越界失真</text>
+  <text class="sd" x="936" y="432">零样本外推易撞上未训练角度</text>
   <rect class="ivory" x="798" y="468" width="276" height="56" rx="12"/>
   <text class="label" x="936" y="502">位置插值压回已见区间</text>
 
-  <text class="small" x="594" y="618">注：调大 RoPE base（如 Llama 3 设为 500,000）会把角频率调低、波长拉长，使波长超过 L 的维度变多，而非缩回 L 以内</text>
+  <text class="small" x="594" y="618">调大 base 后，i &gt; 0 的角频率下降，λ &gt; L 的频率对可能变多。相同距离下，低频分量的相位变化更慢。</text>
 
   <!-- Right Panel: YaRN Temperature Scaling -->
   <rect class="ivory" x="1184" y="116" width="564" height="568" rx="24"/>
-  <text class="head" x="1220" y="162">2. YaRN 注意力温度缩放</text>
+  <text class="head" x="1220" y="162">2. YaRN 注意力缩放乘子 m</text>
 
   <rect class="blue" x="1224" y="206" width="224" height="92" rx="16"/>
-  <text class="on" x="1336" y="246">Query 旋转缓存</text>
-  <text class="sd" x="1336" y="274">乘 √(1/t)</text>
+  <text class="on" x="1336" y="246">Query 缩放 / 旋转</text>
+  <text class="sd" x="1336" y="274">乘 m（FP32 算相位）</text>
 
   <rect class="blue" x="1484" y="206" width="224" height="92" rx="16"/>
-  <text class="on" x="1596" y="246">Key 旋转缓存</text>
-  <text class="sd" x="1596" y="274">乘 √(1/t)</text>
+  <text class="on" x="1596" y="246">Key 缩放 / 旋转</text>
+  <text class="sd" x="1596" y="274">乘 m（FP32 算相位）</text>
 
   <rect class="ivory" x="1224" y="356" width="484" height="114" rx="18"/>
-  <text class="label" x="1466" y="402">工程实现：√(1/t) = 0.1 ln(s) + 1</text>
-  <text class="small" x="1466" y="436">s 为上下文扩展倍数；因子写进 RoPE 缓存</text>
+  <text class="label" x="1466" y="402">统一记号：m = 1 + 0.1 ln(s)</text>
+  <text class="small" x="1466" y="436">s 为频率缩放参数，保留整数位置，用 FP32 算相位</text>
 
   <rect class="green" x="1224" y="528" width="484" height="118" rx="18"/>
-  <text class="on" x="1466" y="576">等效把 QKᵀ Logits 乘上 (0.1 ln s + 1)²</text>
-  <text class="sd" x="1466" y="610">抵消长序列下注意力熵增与分布变平</text>
+  <text class="on" x="1466" y="576">整个点积放大 m²（V3 s=40 约 1.874×）</text>
+  <text class="sd" x="1466" y="610">V3 仅对 MLA 64 维分频，但 m² 作用于完整点积</text>
 
   <g class="flow" marker-end="url(#arrow)">
     <path d="M1336 298V356"/>
@@ -90,5 +90,5 @@
     <path d="M1466 470V528"/>
   </g>
 
-  <text class="note" x="52" y="736">全局 Position Interpolation 把所有维度一起压成 m/s，会稀释短程分辨率；YaRN 只压没转满周期的低频维度，并用温度项稳住长程注意力聚焦。</text>
+  <text class="note" x="52" y="736">全局位置插值把位置 p 映射为 p/s。YaRN 保留高频，平滑过渡到低频插值。右侧的 m 单独调整注意力分数。</text>
 </svg>

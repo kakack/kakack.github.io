@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 840" role="img" aria-labelledby="title desc">
   <title id="title">推理时的计算：并行采样和串行思考，上限不一样</title>
-  <desc id="desc">并行路线采 N 条后用多数投票或打分器挑选，上限分别是众数是否正确与 pass@k；串行路线延长单条回答的思考，延迟随长度线性增长。</desc>
+  <desc id="desc">并行路线采 N 条后用多数投票或打分器挑选，上限分别是众数是否正确与 oracle pass@k；串行路线延长单条回答的思考，延迟随长度与解码步耗增长。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -55,11 +55,11 @@
   <path class="flow" d="M856 240C910 220 930 214 980 214" marker-end="url(#arrow)"/>
   <path class="flow" d="M856 304C910 330 930 348 980 348" marker-end="url(#arrow)"/>
   <rect class="dash" x="1390" y="166" width="326" height="96" rx="18"/>
-  <text class="label" x="1553.0" y="208">上限：正确答案是不是众数</text>
-  <text class="small" x="1553.0" y="236">偶尔才对一次的题帮不上</text>
+  <text class="label" x="1553.0" y="208">采样足够多时看谁是众数</text>
+  <text class="small" x="1553.0" y="236">错答越分散，低概率众数仍可获益</text>
   <rect class="dash" x="1390" y="300" width="326" height="96" rx="18"/>
   <text class="label" x="1553.0" y="342">上限：oracle pass@k</text>
-  <text class="small" x="1553.0" y="370">仅完美选择器才达得到</text>
+  <text class="small" x="1553.0" y="370">仅完美选择器才能达到</text>
   <path class="grad" d="M1310 214H1390"/>
   <path class="grad" d="M1310 348H1390"/>
   <path class="flow" d="M252 410C290 410 290 273 362 273" marker-end="url(#arrow)"/>
@@ -72,11 +72,11 @@
   <text class="label" x="925.0" y="590">预算强制</text>
   <text class="small" x="925.0" y="618">压住或强制输出结束标记</text>
   <rect class="dash" x="1190" y="548" width="526" height="96" rx="18"/>
-  <text class="label" x="1453.0" y="590">延迟随长度线性增长</text>
+  <text class="label" x="1453.0" y="590">串行延迟随长度与解码步耗增长</text>
   <text class="small" x="1453.0" y="618">改的是解码过程，权重没有变</text>
   <path class="flow" d="M662 596H760" marker-end="url(#arrow)"/>
   <path class="grad" d="M1090 596H1190"/>
   <path class="flow" d="M252 460C290 460 290 596 362 596" marker-end="url(#arrow)"/>
-  <text class="note" x="52" y="752">实线是主流程，虚线框是这条路线的边界。并行的 N 条可以同时跑，墙钟时间接近一条；串行只能一个 token 接一个 token。</text>
+  <text class="note" x="52" y="752">并行墙钟取决于并发余量、最长响应与大 batch 解码步耗；串行逐 token 生成，延迟随长度累加。</text>
   <text class="note" x="52" y="786">三个量排成一列：多数投票与真实选择器（公开单测/规则/RM）的 Best-of-N ≤ 完美选择器下的上限 oracle pass@k。训练若没抬高大 k 的 oracle pass@k，并行上限也不涨。</text>
 </svg>

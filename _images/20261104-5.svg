@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 860" role="img" aria-labelledby="title desc">
   <title id="title">同一批运行，两个指标：够不够得着，靠不靠得住</title>
-  <desc id="desc">单次成功率 0.6 时，pass@k 随 k 快速趋近 1，而 pass^k 快速趋近 0；下方并列 τ-bench 与 SWE-bench Verified 各自冻结的东西。</desc>
+  <desc id="desc">单次成功率 0.6 时，pass@k 随 k 快速趋近 1，而 pass^k 快速趋近 0；下方并列 对话与代码任务的评测条件。</desc>
   <defs>
     <style>
       .bg{fill:#FAF9F5}.ink{fill:none;stroke:#141413;stroke-linecap:round;stroke-linejoin:round}
@@ -31,7 +31,7 @@
   <text class="title" x="52" y="56">同一批运行，两个指标：够不够得着，靠不靠得住</text>
   <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
   <rect class="panel" x="52" y="108" width="1000" height="460" rx="26"/>
-  <text class="head" x="84" y="154">单次成功率 0.6，重复 k 次</text>
+  <text class="head" x="84" y="154">单题成功率 p = 0.6（均质情形），重复 k 次</text>
   <path class="thin" d="M150 480H1000"/>
   <path class="thin" d="M150 480V180"/>
   <path class="flow" d="M190 312 L300 245 L410 218 L520 207 L630 203 L740 201 L850 200 L960 200"/>
@@ -67,20 +67,21 @@
   <text class="lsmall" x="880" y="462">0.017</text>
   <rect class="ivory" x="1120" y="150" width="628" height="120" rx="18"/>
   <text class="label" x="1434.0" y="190">pass@k 回答：够不够得着</text>
-  <text class="small" x="1434.0" y="218">第六篇用它看 RL 有没有扩大范围</text>
-  <text class="small" x="1434.0" y="242">数的是「任取 k 次全错」的组合</text>
+  <text class="small" x="1434.0" y="218">第六篇用它看 RL 有没有扩大能力范围</text>
+  <text class="small" x="1434.0" y="242">1 减去「任取 k 次全错」的比例（要求 n ≥ k）</text>
   <rect class="ivory" x="1120" y="300" width="628" height="120" rx="18"/>
   <text class="label" x="1434.0" y="340">pass^k 回答：靠不靠得住</text>
   <text class="small" x="1434.0" y="368">τ-bench 用它量稳定性</text>
-  <text class="small" x="1434.0" y="392">数的是「任取 k 次全对」的组合</text>
+  <text class="small" x="1434.0" y="392">数的是「任取 k 次全对」的比例（要求 n ≥ k）</text>
   <rect class="orange" x="1120" y="450" width="628" height="100" rx="18"/>
-  <text class="on" x="1434.0" y="506">同一个模型，k=8 时两个数差约 60 倍</text>
+  <text class="on" x="1434.0" y="492">单题 p = 0.6 时，k = 8 两者差近 60 倍</text>
+  <text class="sd" x="1434.0" y="520">注：若题库高度极化（60% 必过 / 40% 必挂），两者同为 0.6</text>
   <rect class="blue" x="52" y="610" width="820" height="110" rx="18"/>
-  <text class="on" x="462.0" y="659">τ-bench 冻住：领域策略、工具接口、模拟用户</text>
-  <text class="sd" x="462.0" y="687">按任务结束时数据库的终态判定</text>
+  <text class="on" x="462.0" y="659">τ-bench / τ²-bench 冻住：领域策略、工具接口、模拟用户</text>
+  <text class="sd" x="462.0" y="687">τ-bench 查终态和回复，τ² 还可核对动作与状态断言</text>
   <rect class="blue" x="928" y="610" width="820" height="110" rx="18"/>
-  <text class="on" x="1338.0" y="659">SWE-bench Verified 冻住：仓库、issue、两组测试、容器镜像</text>
-  <text class="sd" x="1338.0" y="687">修复前失败的要通过，原本通过的不能坏</text>
-  <text class="note" x="52" y="780">曲线是算术，不是某个模型的实测：单次成功率取 0.6。实线是 pass@k，虚线是 pass^k。</text>
-  <text class="note" x="52" y="814">两个切片都只是切片。换一版工具 schema、测试或模拟用户，分数就不能和上一行比较。</text>
+  <text class="on" x="1338.0" y="659">SWE / Terminal 冻住：仓库、测试、容器镜像与资源配额</text>
+  <text class="sd" x="1338.0" y="687">仓库修复查 F2P 与 P2P，终端任务按各自脚本验收</text>
+  <text class="note" x="52" y="780">曲线为单题 p = 0.6 的理论值（均质情形）。实线是 pass@k，虚线是 pass^k；同一批 n ≥ k 次运行可复用估计多个 k。</text>
+  <text class="note" x="52" y="814">比较权重前，先核对工具 schema、测试、模拟用户和容器资源配额。</text>
 </svg>
