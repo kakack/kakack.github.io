@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" viewBox="0 0 1280 768">
+<title id="title">两位老师都给了 4%，学生会给多少？</title>
+<desc id="desc">每个小条的满长代表百分之百。甲偏爱 A，乙偏爱 B。平均概率得到百分之四的 C，平均对数概率再归一化得到百分之六十七点一二的 C。</desc>
+<style>text{font-family:"Helvetica Neue","PingFang SC","Hiragino Sans GB",sans-serif;font-variant-numeric:tabular-nums}</style>
+<rect x="0" y="0" width="1280" height="768" rx="0" fill="#FAF9F5" fill-opacity="1"/>
+<text x="44" y="70" font-size="44" font-weight="700" text-anchor="start" fill="#141413">两位老师都给了 4%，学生会给多少？</text>
+<path d="M44 104H1236" stroke="#141413" fill="none" stroke-opacity="1" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="924" y="123" width="300" height="554" rx="12" fill="#D97757" fill-opacity="0.095"/>
+<text x="314" y="173" font-size="36" font-weight="650" text-anchor="start" fill="#141413">A   跑测试</text>
+<text x="628" y="173" font-size="36" font-weight="650" text-anchor="start" fill="#141413">B   搜代码</text>
+<text x="942" y="173" font-size="36" font-weight="650" text-anchor="start" fill="#141413">C   要日志</text>
+<text x="45" y="248" font-size="34" font-weight="600" text-anchor="start" fill="#141413">老师甲</text>
+<text x="314" y="248" font-size="36" font-weight="500" text-anchor="start" fill="#141413">95.99%</text>
+<rect x="314" y="265" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="314" y="265" width="253.4136" height="17" rx="0" fill="#6A9BCC" fill-opacity="1"/>
+<text x="628" y="248" font-size="36" font-weight="500" text-anchor="start" fill="#141413">0.01%</text>
+<rect x="628" y="265" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="628" y="265" width="0.0264" height="17" rx="0" fill="#788C5D" fill-opacity="1"/>
+<text x="942" y="248" font-size="36" font-weight="500" text-anchor="start" fill="#141413">4.00%</text>
+<rect x="942" y="265" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="942" y="265" width="10.56" height="17" rx="0" fill="#D97757" fill-opacity="1"/>
+<text x="45" y="356" font-size="34" font-weight="600" text-anchor="start" fill="#141413">老师乙</text>
+<text x="314" y="356" font-size="36" font-weight="500" text-anchor="start" fill="#141413">0.01%</text>
+<rect x="314" y="373" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="314" y="373" width="0.0264" height="17" rx="0" fill="#6A9BCC" fill-opacity="1"/>
+<text x="628" y="356" font-size="36" font-weight="500" text-anchor="start" fill="#141413">95.99%</text>
+<rect x="628" y="373" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="628" y="373" width="253.4136" height="17" rx="0" fill="#788C5D" fill-opacity="1"/>
+<text x="942" y="356" font-size="36" font-weight="500" text-anchor="start" fill="#141413">4.00%</text>
+<rect x="942" y="373" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="942" y="373" width="10.56" height="17" rx="0" fill="#D97757" fill-opacity="1"/>
+<text x="45" y="501" font-size="34" font-weight="600" text-anchor="start" fill="#141413">先平均概率</text>
+<text x="314" y="501" font-size="36" font-weight="500" text-anchor="start" fill="#141413">48.00%</text>
+<rect x="314" y="518" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="314" y="518" width="126.72" height="17" rx="0" fill="#6A9BCC" fill-opacity="1"/>
+<text x="628" y="501" font-size="36" font-weight="500" text-anchor="start" fill="#141413">48.00%</text>
+<rect x="628" y="518" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="628" y="518" width="126.72" height="17" rx="0" fill="#788C5D" fill-opacity="1"/>
+<text x="942" y="501" font-size="36" font-weight="500" text-anchor="start" fill="#141413">4.00%</text>
+<rect x="942" y="518" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="942" y="518" width="10.56" height="17" rx="0" fill="#D97757" fill-opacity="1"/>
+<text x="45" y="614" font-size="34" font-weight="600" text-anchor="start" fill="#141413">先平均 logits</text>
+<text x="45" y="655" font-size="27" font-weight="400" text-anchor="start" fill="#141413">再做 softmax</text>
+<text x="314" y="614" font-size="36" font-weight="700" text-anchor="start" fill="#141413">16.44%</text>
+<rect x="314" y="631" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="314" y="631" width="43.40181056329123" height="17" rx="0" fill="#6A9BCC" fill-opacity="1"/>
+<text x="628" y="614" font-size="36" font-weight="700" text-anchor="start" fill="#141413">16.44%</text>
+<rect x="628" y="631" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="628" y="631" width="43.40181056329123" height="17" rx="0" fill="#788C5D" fill-opacity="1"/>
+<text x="942" y="614" font-size="43" font-weight="700" text-anchor="start" fill="#141413">67.12%</text>
+<rect x="942" y="631" width="264" height="17" rx="2" fill="#141413" fill-opacity="0.095"/>
+<rect x="942" y="631" width="177.19637887341756" height="17" rx="0" fill="#D97757" fill-opacity="1"/>
+<path d="M44 423H1236" stroke="#141413" fill="none" stroke-opacity="0.5" stroke-width="1.6" stroke-linecap="round"/>
+<text x="44" y="731" font-size="29" font-weight="450" text-anchor="start" fill="#141413">每格的灰条代表 100%。两种算法给甲、乙的权重都是 ½。</text>
+</svg>

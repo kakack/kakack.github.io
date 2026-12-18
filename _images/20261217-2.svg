@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" viewBox="0 0 1280 804">
+<title id="title">第一步打成平手，第二步才有分歧</title>
+<desc id="desc">先走 A，两位老师对下一步都给五五开。先走 B，两位老师对后续两条路分别给九十九比一和一比九十九。整条路径取几何平均，归一化后 A 占百分之八十三点四。</desc>
+<style>text{font-family:"Helvetica Neue","PingFang SC","Hiragino Sans GB",sans-serif;font-variant-numeric:tabular-nums}</style>
+<rect x="0" y="0" width="1280" height="804" rx="0" fill="#FAF9F5" fill-opacity="1"/>
+<text x="44" y="70" font-size="44" font-weight="700" text-anchor="start" fill="#141413">第一步打成平手，第二步才有分歧</text>
+<path d="M44 104H1236" stroke="#141413" fill="none" stroke-opacity="1" stroke-width="2.4" stroke-linecap="round"/>
+<text x="46" y="164" font-size="32" font-weight="600" text-anchor="start" fill="#141413">第一步</text>
+<text x="330" y="164" font-size="32" font-weight="600" text-anchor="start" fill="#141413">第二步</text>
+<text x="555" y="164" font-size="30" font-weight="600" text-anchor="start" fill="#141413">甲 / 乙的条件概率</text>
+<text x="925" y="164" font-size="30" font-weight="600" text-anchor="start" fill="#141413">路径权重</text>
+<text x="1229" y="164" font-size="30" font-weight="600" text-anchor="end" fill="#141413">组内和</text>
+<rect x="45" y="227" width="209" height="108" rx="14" fill="#6A9BCC" fill-opacity="0.2"/>
+<text x="150" y="274" font-size="37" font-weight="700" text-anchor="middle" fill="#141413">走 A</text>
+<text x="150" y="314" font-size="25" font-weight="450" text-anchor="middle" fill="#141413">两人均 50%</text>
+<path d="M254 281H289 M289 230v102 M289 230h38 M289 332h38" stroke="#141413" fill="none" stroke-opacity="1" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="327" y="195" width="146" height="70" rx="10" fill="#6A9BCC" fill-opacity="0.18"/>
+<text x="400" y="241" font-size="29" font-weight="600" text-anchor="middle" fill="#141413">选项 1</text>
+<text x="672" y="241" font-size="32" font-weight="500" text-anchor="middle" fill="#141413">50%   /   50%</text>
+<text x="987" y="241" font-size="32" font-weight="550" text-anchor="middle" fill="#141413">0.25</text>
+<rect x="327" y="297" width="146" height="70" rx="10" fill="#6A9BCC" fill-opacity="0.18"/>
+<text x="400" y="343" font-size="29" font-weight="600" text-anchor="middle" fill="#141413">选项 2</text>
+<text x="672" y="343" font-size="32" font-weight="500" text-anchor="middle" fill="#141413">50%   /   50%</text>
+<text x="987" y="343" font-size="32" font-weight="550" text-anchor="middle" fill="#141413">0.25</text>
+<path d="M1070 229h15v104h-15" stroke="#141413" fill="none" stroke-opacity="1" stroke-width="2" stroke-linecap="round"/>
+<text x="1230" y="292" font-size="31" font-weight="700" text-anchor="end" fill="#141413">0.50</text>
+<rect x="45" y="456" width="209" height="108" rx="14" fill="#D97757" fill-opacity="0.2"/>
+<text x="150" y="503" font-size="37" font-weight="700" text-anchor="middle" fill="#141413">走 B</text>
+<text x="150" y="543" font-size="25" font-weight="450" text-anchor="middle" fill="#141413">两人均 50%</text>
+<path d="M254 510H289 M289 459v102 M289 459h38 M289 561h38" stroke="#141413" fill="none" stroke-opacity="1" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="327" y="424" width="146" height="70" rx="10" fill="#D97757" fill-opacity="0.18"/>
+<text x="400" y="470" font-size="29" font-weight="600" text-anchor="middle" fill="#141413">选项 1</text>
+<text x="672" y="470" font-size="32" font-weight="500" text-anchor="middle" fill="#141413">99%   /   1%</text>
+<text x="987" y="470" font-size="32" font-weight="550" text-anchor="middle" fill="#141413">≈ 0.04975</text>
+<rect x="327" y="526" width="146" height="70" rx="10" fill="#D97757" fill-opacity="0.18"/>
+<text x="400" y="572" font-size="29" font-weight="600" text-anchor="middle" fill="#141413">选项 2</text>
+<text x="672" y="572" font-size="32" font-weight="500" text-anchor="middle" fill="#141413">1%   /   99%</text>
+<text x="987" y="572" font-size="32" font-weight="550" text-anchor="middle" fill="#141413">≈ 0.04975</text>
+<path d="M1070 458h15v104h-15" stroke="#141413" fill="none" stroke-opacity="1" stroke-width="2" stroke-linecap="round"/>
+<text x="1230" y="521" font-size="31" font-weight="700" text-anchor="end" fill="#141413">≈ 0.0995</text>
+<path d="M44 395H1236" stroke="#141413" fill="none" stroke-opacity="0.3" stroke-width="1" stroke-linecap="round"/>
+<path d="M44 636H1236" stroke="#141413" fill="none" stroke-opacity="1" stroke-width="2" stroke-linecap="round"/>
+<text x="44" y="693" font-size="31" font-weight="650" text-anchor="start" fill="#141413">先走 A 的概率</text>
+<text x="413" y="693" font-size="28" font-weight="450" text-anchor="start" fill="#141413">只看第一步</text>
+<text x="410" y="757" font-size="50" font-weight="700" text-anchor="start" fill="#141413">50.0%</text>
+<text x="873" y="693" font-size="28" font-weight="450" text-anchor="start" fill="#141413">按完整路径归一化</text>
+<text x="870" y="757" font-size="50" font-weight="700" text-anchor="start" fill="#141413">83.4%</text>
+<text x="44" y="746" font-size="27" font-weight="450" text-anchor="start" fill="#141413">两种训练目标</text>
+</svg>
