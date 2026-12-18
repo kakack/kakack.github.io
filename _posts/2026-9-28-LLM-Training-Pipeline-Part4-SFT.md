@@ -104,7 +104,7 @@ $$
 
 升级词表或者换模板的时候，还有两处分词细节值得重测一遍。
 
-第一处是词表扩展。如果[原有词表](/LLM-Training-Pipeline-Part1-Overview-and-Data-Engineering/)里已经预留了可用的控制符，尽量直接用，矩阵形状都不用改。真要扩词表，[Hewitt 的例子](https://nlp.stanford.edu/~johnhew/vocab-expansion.html)提醒过一件事：随机初始化的新增输出行，刚开训就可能抢走一大半概率。更稳妥的做法是用旧行的均值初始化，再确认新增行确实有梯度流进来。如果用的是 LoRA，别忘了检查新增行有没有跟着适配器一起保存，尤其在输入嵌入和输出头不共享权重的模型上。
+第一处是词表扩展。如果[原有词表](/LLM-Training-Pipeline-Part1-Overview-and-Data-Engineering/)里已经预留了可用的控制符，尽量直接用，矩阵形状都不用改。真要扩词表，[Hewitt 的例子](https://www.cs.columbia.edu/~johnhew/vocab-expansion.html)提醒过一件事：随机初始化的新增输出行，刚开训就可能抢走一大半概率。更稳妥的做法是用旧行的均值初始化，再确认新增行确实有梯度流进来。如果用的是 LoRA，别忘了检查新增行有没有跟着适配器一起保存，尤其在输入嵌入和输出头不共享权重的模型上。
 
 第二处是分词边界。BPE 很可能会把模板末尾的空白和回复开头的字符合成同一枚 token。把前缀和回复分开编码再拼起来，结果就和整段一起编码不一样。我的习惯是先对完整对话编码一次，借助字符偏移或者模板里的 {% raw %}`{% generation %}`{% endraw %} 标记定位监督区间，再单独用部署方式编码推理前缀。一旦发现有哪枚 token 跨过了生成边界，光改 mask 没用，得去调分隔符或者两端的编码方式，直到推理前缀逐位对上。
 
@@ -361,7 +361,7 @@ LoRA 还有个很实在的工程好处：可热插拔回退。同一份底座权
 - [Gekhman et al., Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations? (arXiv:2405.05904)](https://arxiv.org/abs/2405.05904)
 - [Lin et al., Rho-1: Not All Tokens Are What You Need (arXiv:2404.07965)](https://arxiv.org/abs/2404.07965)
 - [Brahman et al., The Art of Saying No: Contextual Noncompliance in Language Models / CoCoNot (arXiv:2407.12043)](https://arxiv.org/abs/2407.12043)
-- [Hewitt, Initializing New Word Embeddings for Pretrained Language Models](https://nlp.stanford.edu/~johnhew/vocab-expansion.html)
+- [Hewitt, Initializing New Word Embeddings for Pretrained Language Models](https://www.cs.columbia.edu/~johnhew/vocab-expansion.html)
 - [Hu et al., LoRA (arXiv:2106.09685)](https://arxiv.org/abs/2106.09685) / [Dettmers et al., QLoRA (arXiv:2305.14314)](https://arxiv.org/abs/2305.14314) / [Kalajdzievski, rsLoRA (arXiv:2312.03732)](https://arxiv.org/abs/2312.03732) / [Hayou et al., LoRA+ (arXiv:2402.12354)](https://arxiv.org/abs/2402.12354)
 - [Biderman et al., LoRA Learns Less and Forgets Less (arXiv:2405.09673)](https://arxiv.org/abs/2405.09673)
 - [Thinking Machines Lab, LoRA Without Regret (2025-09)](https://thinkingmachines.ai/blog/lora/)

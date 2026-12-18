@@ -65,6 +65,6 @@
   <text class="note" x="1340" y="548">不是没按 scaling law 做</text>
   <text class="note" x="1340" y="574">目标改成了部署成本</text>
 
-  <text class="note" x="52" y="680">曲线是示意图，不是实测点。Chinchilla 的约 20 token/参数只描述那次拟合；数据变了，最低点会移动。</text>
+  <text class="note" x="52" y="680">曲线是示意图，不是实测点。20 来自 Chinchilla 实跑 1.4T / 70B（论文估计区间 40B–70B）；换数据或日程会变。</text>
   <text class="note" x="52" y="714">Llama 3 还看到：预算越大，最低点附近越平，旗舰尺寸对小幅的参数/token 对调并不敏感。</text>
 </svg>

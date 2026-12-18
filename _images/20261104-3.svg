@@ -25,7 +25,7 @@
     </marker>
   </defs>
   <rect class="bg" width="1800" height="820"/>
-  <text class="title" x="52" y="56">异步 Agent Rollout（AReaL）：拆开长尾等待，锁死轨迹版本</text>
+  <text class="title" x="52" y="56">异步 Agent Rollout（AReaL）：拆开长尾等待，记录各段策略版本</text>
   <path class="ink" d="M52 74C520 72 1280 76 1748 73" stroke-width="2.5"/>
 
   <!-- Top Half: Synchronous Barrier Bubble -->

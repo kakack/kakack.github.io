@@ -63,14 +63,14 @@
   <path class="flow" d="M1385 410V450" marker-end="url(#arrow)"/>
   <path class="flow" d="M1150 467C1200 467 1200 505 1260 505" marker-end="url(#arrow)"/>
   <text class="lsmall" x="1166" y="196">全部</text>
-  <text class="lsmall" x="1160" y="540">最新</text>
+  <text class="lsmall" x="1164" y="540">最近几批</text>
   <rect class="orange" x="1580" y="300" width="168" height="110" rx="18"/>
   <text class="on" x="1664.0" y="349">这一轮的模型</text>
-  <text class="sd" x="1664.0" y="377">权重平均</text>
+  <text class="sd" x="1664.0" y="377">本轮交付</text>
   <path class="flow" d="M1510 505C1570 505 1630 470 1630 410" marker-end="url(#arrow)"/>
   <path class="grad" d="M1720 410C1720 720 177 720 177 420" marker-end="url(#arrow)"/>
   <text class="lsmall" x="820" y="700">回到下一轮的采样</text>
-  <text class="note" x="52" y="770">实线是一轮之内的流程，虚线表示模型回到下一轮采样。共六轮，每轮都是 SFT 再 DPO。</text>
+  <text class="note" x="52" y="770">实线是一轮之内的流程，虚线表示模型回到下一轮采样。共六轮；RM、SFT、DPO 各阶段均可合并同阶段权重（§4.1.5）。</text>
   <text class="note" x="52" y="804">旧批次扩大奖励模型见过的回答范围，最近的候选更接近当轮策略。两边都要按标注强度筛选。</text>
   <text class="note" x="52" y="838">环节来自 Llama 3 技术报告 §4.1–§4.2。RM 与 DPO 均只留前两档强度的样本；每题两条回答来自两个不同模型。</text>
 </svg>

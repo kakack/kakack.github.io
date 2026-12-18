@@ -29,7 +29,7 @@
 
   <rect class="blue" x="52" y="140" width="400" height="110" rx="22"/>
   <text class="on" x="252" y="186">DeepSeek-Coder-Base-v1.5 7B</text>
-  <text class="sd" x="252" y="216">从代码底座出发</text>
+  <text class="sd" x="252" y="216">从代码底座出发（衰减前 checkpoint）</text>
   <rect class="ivory" x="52" y="282" width="400" height="88" rx="18" stroke-dasharray="10 8"/>
   <text class="label" x="252" y="318">起点消融（表 6，1.3B 对照）</text>
   <text class="small" x="252" y="348">GSM8K 代码起点 21.9，通用 19.1</text>
@@ -60,7 +60,7 @@
 
   <rect class="ivory" x="560" y="430" width="700" height="150" rx="22"/>
   <text class="label" x="910" y="478">防遗忘靠配比与通用切片双保险</text>
-  <text class="small" x="910" y="510">整套配方含 20% GitHub 代码，HumanEval 和 MBPP 表现得以维持</text>
+  <text class="small" x="910" y="510">含 20% 代码，HumanEval/MBPP 与起点基本持平（40.9/52.6 vs 40.2/52.6）</text>
   <text class="small" x="910" y="540">用冻结通用集检查任务分差，再用前向 KL 查分布漂移</text>
 
   <rect class="orange" x="1360" y="430" width="388" height="150" rx="22"/>

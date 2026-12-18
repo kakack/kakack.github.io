@@ -37,26 +37,65 @@ body.home-page .wrapper-content { padding: 0; }
   padding: 2px 0;
 }
 
+/* Long inline expressions should scroll locally, like display math. */
+.entry span.MathJax:not(.MathJax_Display > span.MathJax),
+.entry span.MathJax_CHTML:not(.MJXc-display > span.MathJax_CHTML) {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+  padding-block: 2px;
+}
+
+/* Keep the brand link and the three navigation links reachable on narrow phones. */
+@media screen and (max-width: 500px) {
+  .topbar-name { display: none; }
+}
+
 /* series navigation on the eight-part training pipeline posts */
 .series-nav {
-  margin: 2.2rem 0 1.2rem;
+  margin: 2.2rem 0 1.4rem;
   padding: 1rem 1.2rem;
   border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 10px;
 }
 .series-nav-header {
   font-size: 0.85rem;
-  opacity: 0.75;
+  opacity: 0.78;
   margin-bottom: 0.6rem;
 }
 .series-nav-links {
   display: flex;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.8rem 1rem;
   flex-wrap: wrap;
 }
 .series-nav-links a {
   font-weight: 600;
+}
+.series-nav-toc {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed rgba(128, 128, 128, 0.25);
+  font-size: 0.9rem;
+}
+.series-nav-toc summary {
+  cursor: pointer;
+  opacity: 0.82;
+  user-select: none;
+}
+.series-nav-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.35rem 1rem;
+}
+.series-nav-list li.is-current {
+  font-weight: 600;
+  opacity: 0.9;
 }
 .pagination-site {
   margin-top: 0.6rem;
