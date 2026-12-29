@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" viewBox="0 0 1800 1000">
+<title id="title">MOPD 三阶段流程：先分头训练专家，再合并到一个学生</title>
+<desc id="desc">第一阶段得到共享的 SFT 模型。第二阶段从它出发，并行训练数学、代码、指令遵循等领域教师。第三阶段学生从同一个 SFT 模型初始化，自己生成回答，按领域路由给对应教师打分，再用逐 token 的 reverse KL 更新学生。</desc>
+<defs>
+  <style>
+    .bg{fill:#FAF9F5}
+    .ivory{fill:#FAF9F5;stroke:#141413;stroke-width:4.5}
+    .orange{fill:#D97757;stroke:#141413;stroke-width:4.5}
+    .blue{fill:#6A9BCC;stroke:#141413;stroke-width:4.5}
+    .green{fill:#788C5D;stroke:#141413;stroke-width:4.5}
+    .flow{fill:none;stroke:#141413;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+    .grad{fill:none;stroke:#141413;stroke-width:3.5;stroke-dasharray:12 10;stroke-linecap:round;stroke-linejoin:round}
+    text{font-family:Poppins,'Helvetica Neue','Hiragino Sans GB','PingFang SC',sans-serif}
+    .title{font-weight:700;font-size:46px;fill:#141413}
+    .head{font-weight:700;font-size:32px;fill:#141413}
+    .on{font-weight:600;font-size:32px;fill:#FAF9F5;text-anchor:middle}
+    .label{font-weight:600;font-size:32px;fill:#141413;text-anchor:middle}
+    .small{font-weight:500;font-size:25px;fill:#141413;text-anchor:middle}
+    .sd{font-weight:500;font-size:25px;fill:#FAF9F5;text-anchor:middle}
+    .note{font-weight:500;font-size:26px;fill:#141413}
+  </style>
+  <marker id="arrow" markerWidth="22" markerHeight="22" refX="19" refY="11" orient="auto" markerUnits="userSpaceOnUse">
+    <path d="M3 3L19 11L3 19" fill="none" stroke="#141413" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </marker>
+</defs>
+<rect class="bg" width="1800" height="1000"/>
+<text class="title" x="52" y="72">MOPD：先分头训练专家，再合并到一个学生</text>
+<path d="M52 104C520 102 1280 106 1748 103" fill="none" stroke="#141413" stroke-width="2.5" stroke-linecap="round"/>
+
+<text class="head" x="52" y="170">① 通用 SFT</text>
+<text class="head" x="470" y="170">② 分领域 RL（并行）</text>
+<text class="head" x="980" y="170">③ 多教师 On-Policy Distillation</text>
+
+<!-- SFT -->
+<rect class="ivory" x="52" y="400" width="280" height="150" rx="18"/>
+<text class="label" x="192" y="468">SFT 模型</text>
+<text class="small" x="192" y="510">共享初始化</text>
+
+<!-- teachers -->
+<rect class="blue" x="470" y="210" width="360" height="110" rx="16"/>
+<text class="on" x="650" y="258">数学教师</text>
+<text class="sd" x="650" y="296">可验证答案 RL</text>
+<rect class="blue" x="470" y="350" width="360" height="110" rx="16"/>
+<text class="on" x="650" y="398">代码教师</text>
+<text class="sd" x="650" y="436">沙箱执行 RL</text>
+<rect class="blue" x="470" y="490" width="360" height="110" rx="16"/>
+<text class="on" x="650" y="538">指令遵循教师</text>
+<text class="sd" x="650" y="576">规则 / Rubric RL</text>
+
+<path class="flow" d="M340 475H400V265H460" marker-end="url(#arrow)"/>
+<path class="flow" d="M400 405H460" marker-end="url(#arrow)"/>
+<path class="flow" d="M400 475V545H460" marker-end="url(#arrow)"/>
+
+<!-- stage 3 -->
+<rect class="blue" x="980" y="330" width="340" height="150" rx="18"/>
+<text class="on" x="1150" y="396">对应领域教师</text>
+<text class="sd" x="1150" y="438">冻结，一次 prefill 打分</text>
+
+<path class="flow" d="M838 265H900V545H838"/>
+<path class="flow" d="M838 405H970" marker-end="url(#arrow)"/>
+
+<rect class="ivory" x="1408" y="330" width="340" height="150" rx="18"/>
+<text class="label" x="1578" y="396">逐 token 监督</text>
+<text class="small" x="1578" y="438">最小化 reverse KL</text>
+<path class="flow" d="M1328 405H1398" marker-end="url(#arrow)"/>
+
+<rect class="orange" x="980" y="680" width="340" height="150" rx="18"/>
+<text class="on" x="1150" y="746">学生模型</text>
+<text class="sd" x="1150" y="788">自己生成 rollout</text>
+
+<path class="flow" d="M1150 672V490" marker-end="url(#arrow)"/>
+<text class="note" x="1172" y="590">按领域路由</text>
+
+<path class="grad" d="M1578 488V755H1330" marker-end="url(#arrow)"/>
+<text class="note" x="1600" y="630">更新学生</text>
+
+<path class="flow" d="M192 558V755H970" marker-end="url(#arrow)"/>
+<text class="small" x="580" y="735">学生从同一个 SFT 模型出发</text>
+
+<text class="note" x="52" y="940">每条 prompt 只交给一个教师；同一个 batch 混合多个领域，最终得到一个统一模型。</text>
+</svg>
