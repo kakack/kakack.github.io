@@ -1,7 +1,7 @@
 ---
 layout: post
 tags: [LLM, NLP, Training]
-title: A Primer on RL-Post-Training for LLMs !
+title: A Primer on RL Post-Training for LLMs
 date: 2026-12-28
 author: Kyrie Chen
 comments: true
@@ -21,30 +21,31 @@ pinned: false
 
 <!-- more -->
 
-> **关于来源与图**：本文的章节顺序、议题范围和讲解线索，依据 Gaurav 于 2026 年 12 月 23 日发布的 [*A Primer on RL-Post-Training for LLMs!*](https://x.com/gauravisnotme/status/2135783379501240609)。正文为重新组织的中文导读，关键事实另对照了 InstructGPT、DPO、DeepSeekMath、DeepSeek-R1、DAPO、MiniMax-M1、Kimi K2 / K2.5 / K3、MiMo-V2-Flash 与 SAO 等公开论文。插图来自上述原文，版权归原作者；图下说明是本文另写的读图提示。文中代码是按公开算法重写的示意实现，用来看清每一项在算什么。
+> **关于来源与图**：本文的章节顺序、议题范围和讲解线索，依据 Gaurav 于 2026 年 12 月发布的 [*A Primer on RL Post-Training for LLMs*](https://x.com/gauravisnotme/article/2135783379501240609)。正文经重新组织与撰写，关键事实与公式另对照了 InstructGPT、DPO、DeepSeekMath、DeepSeek-R1、DAPO、Dr. GRPO、CISPO、GSPO、Kimi k1.5 / K2 / K2.5 / K3、MiMo-V2-Flash 与 SAO 等公开论文。插图来自上述原文，版权归原作者；图下说明为另写的读图提示。文中代码是按公开算法重写的示意实现，用来看清每一项在算什么。
 
-![五年间 RL 后训练配方如何更换零件](https://pbs.twimg.com/media/HaNHxvuboAAXhkf.jpg)
+![五年间 RL 后训练配方如何更换零件](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-1.jpg)
 
-*图 1：从 RLHF 到 Kimi K3，每一阶段真正留在训练系统里的零件并不相同。颜色在后文各图中保持一致。图源：Gaurav。*
+*图 1：从 RLHF 到 Kimi K3，各阶段留在显存与训练流程里的组件（图中圆角标签）并不相同；同一类组件在后文各图中保持相同配色。图源：Gaurav。*
 
 ---
 
 ## 一、把语言模型看成策略
 
-语言模型读入一段文本，对词表里每一个候选 token 给出概率。后训练里，这个模型就叫**策略**（policy），参数记作 $$\theta$$。经典强化学习里的状态、动作、轨迹，可以按下面这张表对上号。
+语言模型读入一段文本，对词表里每一个候选 token 给出概率。后训练里，这个模型就叫**策略**（policy），记作 $$\pi_\theta$$，参数为 $$\theta$$。经典强化学习里的概念可以按下面这张表对上号。
 
 | 经典 RL | 放到语言模型上 |
 | --- | --- |
 | 状态 $$s_t$$ | 提示词，加上到目前为止已经写出的全部 token |
 | 动作 $$a_t$$ | 这一步采样出来的下一个 token |
-| 一条轨迹 | 从提示词开始，一直写到结束符的整段回答 |
-| 奖励 | 通常在整段回答写完后给一个分数 |
+| 策略 $$\pi_\theta$$ | 语言模型本身（参数为 $$\theta$$），给出词表上的下一 token 分布 |
+| 回合 / 轨迹 | 单轮生成里是从提示词写到结束符的整段回答；第六节起扩展为完成一次任务的多轮交互轨迹 |
+| 奖励 | 对整条轨迹给出的评分，通常在结束时结算为一个标量 |
 
-![语言模型作为策略：一次采样、一条回答、一次更新](https://pbs.twimg.com/media/HaNJEixbQAAGw9l.jpg)
+![语言模型作为策略：一次采样、一条回答、一次更新](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-2.jpg)
 
-*图 2：状态是提示词加已写出的前缀；策略对下一个 token 给出分布；整段回答结束后得到一个奖励，再按优势决定这段话该被加强还是削弱。图源：Gaurav。*
+*图 2：状态是提示词加已写出的前缀；策略对词表给出下一个 token 的概率分布并采样；写到 `<eos>` 后拿到整段回答的奖励，再相对基线算出优势，决定整段 token 的概率该抬高还是压低。图源：Gaurav。*
 
-训练在两段之间来回切换。**采样**（rollout）阶段，当前策略或它的近亲版本写出一批回答。**更新**阶段，策略梯度把优势为正的动作变得更常见，把优势为负的动作变得更少见。
+训练在两段之间来回切换。**采样**（rollout）阶段，当前策略（或稍早几步的采样权重）写出一批回答。**更新**阶段，策略梯度把优势为正的动作变得更常见，把优势为负的动作变得更少见。
 
 对提示 $$x$$ 和回答 $$y$$，目标是让策略采到的回答获得尽可能高的期望奖励：
 
@@ -55,10 +56,10 @@ $$
 REINFORCE（Williams, 1992）给出这个目标的一种梯度估计。把回答按 token 展开后，可以写成：
 
 $$
-\nabla_\theta J(\theta) = \mathbb{E}_{y \sim \pi_\theta}\left[\sum_{t=1}^{T} A_t \cdot \nabla_\theta \log \pi_\theta(a_t \mid s_t)\right]
+\nabla_\theta J(\theta) = \mathbb{E}_{y \sim \pi_\theta(\cdot \mid x)}\left[\sum_{t=1}^{T} A_t \cdot \nabla_\theta \log \pi_\theta(a_t \mid s_t)\right]
 $$
 
-这里 $$\log \pi_\theta(a_t \mid s_t)$$ 是模型实际采到的那个 token 的对数概率，$$A_t$$ 是优势。若奖励只在结尾出现，一种常见写法是 $$A_t = R(x, y) - b(s_t)$$，其中基线 $$b(s_t)$$ 不依赖当前动作。优势为正，就提高这个 token 的概率；优势为负，就压低它。示意代码如下：
+这里 $$\log \pi_\theta(a_t \mid s_t)$$ 是模型实际采到的那个 token 的对数概率，$$A_t$$ 是优势。若奖励只在结尾出现，一种常见写法是 $$A_t = R(x, y) - b(s_t)$$，其中基线 $$b(s_t)$$ 不依赖当前动作 $$a_t$$。优势为正，就提高这个 token 的概率；优势为负，就压低它。示意代码如下：
 
 ```python
 logp = policy.token_log_prob(reply_ids)          # 每个已采样 token 一个数
@@ -81,9 +82,12 @@ RLHF（Reinforcement Learning from Human Feedback）把人的偏好变成策略�
 
 一套 PPO 式 RLHF 通常同时牵动四个网络：
 
-![RLHF 里四个网络各自做什么](https://pbs.twimg.com/media/HaNJQ8cbkAAqF4e.png)
-
-*表：策略负责生成并被优化；奖励模型事先用人类排序训好；Critic 与策略一起更新，用来估计从当前状态出发还能拿到多少回报；参考模型是冻结的 SFT 副本，给 KL 约束提供对照概率。图源：Gaurav。*
+| 网络 | 职责 | RL 阶段是否更新 |
+| --- | --- | --- |
+| 策略模型（Policy / Actor） | 生成回答，并朝期望奖励更高的方向优化 | 是 |
+| 奖励模型（Reward Model） | 给完整回答输出一个标量分数 | 否（事先用偏好数据训好并冻结） |
+| 价值模型（Critic / Value Model） | 预测从当前状态出发还能拿到的期望回报 | 是（与策略同步更新） |
+| 参考模型（Reference Model） | 冻结的 SFT 模型副本，为 KL 正则提供对照的 token 概率 | 否 |
 
 ### 2.1 先有一个会写的 SFT 模型
 
@@ -103,7 +107,7 @@ def pairwise_reward_loss(score_win, score_lose):
 
 `gap` 是胜者分数减败者分数。差距已经很大且方向正确时，`logsigmoid` 接近 0，损失很小。方向反了，损失变大，梯度会把胜者往上推、败者往下压。
 
-![从多份回答、人工排序到奖励模型打分](https://pbs.twimg.com/media/HaNJbErbYAA-v5k.jpg)
+![从多份回答、人工排序到奖励模型打分](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-3.jpg)
 
 *图 3：SFT 模型先对同一提示写出多份回答；人排出顺序后拆成胜负对；奖励模型给每份回答一个标量分，再用成对损失把胜者推到败者上面。训完后这个网络冻结，供下一阶段当奖励用。图源：Gaurav。*
 
@@ -114,8 +118,8 @@ def pairwise_reward_loss(score_win, score_lose):
 ```python
 def ppo_step_loss(logp, logp_rollout, adv, value, ret, mask, clip_eps=0.2):
     ratio = (logp - logp_rollout).exp()
-    unclipped = ratio * adv
-    clipped = ratio.clamp(1 - clip_eps, 1 + clip_eps) * adv
+    unclipped = ratio * adv.detach()
+    clipped = ratio.clamp(1 - clip_eps, 1 + clip_eps) * adv.detach()
     policy_term = torch.minimum(unclipped, clipped)
     value_term = (value - ret).pow(2)
     token_loss = (-policy_term + 0.5 * value_term) * mask
@@ -126,12 +130,12 @@ def ppo_step_loss(logp, logp_rollout, adv, value, ret, mask, clip_eps=0.2):
 
 1. `logp_rollout` 是采样当时每个 token 的对数概率，`logp` 是当前训练权重下同一个 token 的对数概率。
 2. `ratio` 衡量这个 token 的概率相对采样时变了多少。同一批数据的第一次更新里，它等于 1。采样引擎吐出的一大批回答，通常会再切成小批次反复训练，后面几步面对的就是已经过时的采样策略。
-3. 奖励模型一般在整段回答结束时给一个标量分。每个 token 还会再减一项 KL 惩罚 $$-\beta \cdot \log(\pi / \pi_{\mathrm{SFT}})$$，限制策略离原来的 SFT 模型太远。这些逐 token 奖励在 PPO 更新之前就算好。
-4. Critic 在每个 token 之后预测最终奖励，也就是当前状态下的期望回报。GAE 把实际奖励和这些预测收成每个 token 一个优势，回答的是：走到这个 token 之后，事情比原先估计的更好还是更差。回报目标通常取 `adv + value`，用来训练 Critic。
-5. `clamp` 和 `minimum` 一起构成裁剪，常见取 `clip_eps = 0.2`。某个 token 的概率已经朝优势希望的方向移动了约 20%，这一项的梯度就变成 0。这样同一批数据上多走几步，更新幅度仍被按住。
+3. 奖励模型一般在整段回答结束时给一个标量分。每个 token 的即时奖励还会叠加一项 KL 惩罚 $$-\beta \log\big(\pi_\theta(a_t \mid s_t) / \pi_{\mathrm{SFT}}(a_t \mid s_t)\big)$$（即从奖励中减去 $$\beta \log(\pi_\theta / \pi_{\mathrm{SFT}})$$），限制策略离原来的 SFT 模型太远。这些逐 token 奖励在进入 PPO 更新之前就算好。
+4. Critic 在每个 token 之后预测最终回报，也就是当前状态下的期望回报。GAE 把实际奖励和这些预测收成每个 token 一个优势，回答的是：走出这个 token 之后，局势比 Critic 原先估计的更好还是更差。回报目标 `ret` 通常取 `adv + value_old`，用来训练 Critic。
+5. `clamp` 和 `minimum` 一起构成单向封顶裁剪，常见取 `clip_eps = 0.2`。某个 token 的概率一旦朝优势希望推动的方向移动超过 20%（`adv > 0` 时 `ratio > 1.2`，或 `adv < 0` 时 `ratio < 0.8`），策略项梯度就截断为 0；反方向偏离时仍保留梯度。这样在同一批数据上多走几步，更新幅度仍被按住。
 6. 然后在这个损失上做若干步梯度更新，再回到采样阶段。
 
-![一次 PPO 更新要同时用到的四个网络](https://pbs.twimg.com/media/HaNKRFUaAAAfCQx.jpg)
+![一次 PPO 更新要同时用到的四个网络](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-4.jpg)
 
 *图 4：策略写出回答并记下采样对数概率；奖励模型给整段回答打分；参考模型提供逐 token KL；Critic 给出价值预测，GAE 再把它收成优势。更新时，概率比一旦越出裁剪区间，对应方向的梯度就停住。图源：Gaurav。*
 
@@ -155,15 +159,15 @@ $$
 \max_{\pi_\theta}\ \mathbb{E}_{y \sim \pi_\theta(\cdot \mid x)}\big[R(x, y)\big] - \beta\, D_{\mathrm{KL}}\big(\pi_\theta(\cdot \mid x)\,\|\,\pi_{\mathrm{ref}}(\cdot \mid x)\big)
 $$
 
-对应的 DPO 损失为：
+这个带 KL 约束的优化问题对最优策略有解析解。代回偏好模型后，得到 DPO 损失：
 
 $$
-\mathcal{L}_{\mathrm{DPO}}(\theta) = -\mathbb{E}_{(x, y_w, y_l)}\left[\log\sigma\left(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)} - \beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\right)\right]
+\mathcal{L}_{\mathrm{DPO}}(\theta) = -\mathbb{E}_{(x, y_w, y_l) \sim \mathcal{D}}\left[\log\sigma\left(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)} - \beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\right)\right]
 $$
 
-其中 $$y_w$$ 是胜者，$$y_l$$ 是败者。推导见原论文第 4 节。
+其中 $$\mathcal{D}$$ 是离线偏好数据集，$$y_w$$ 是胜者，$$y_l$$ 是败者。推导见原论文第 4 节。
 
-把它和上一节的奖励模型损失放在一起看，形状很像：两者都在拉大胜者和败者的分数差。差别在分数怎么来。DPO 不再另训一个打分网络，而是用策略相对冻结参考模型的对数概率比，当作这份回答的隐含奖励。
+把它和上一节的奖励模型损失放在一起看，形状很像：两者都在拉大胜者和败者的分数差。差别在分数怎么来。DPO 不再另训一个打分网络，而是用策略相对冻结参考模型的整段回答对数概率差，当作这份回答的隐含奖励。
 
 ```python
 def preference_pair_loss(logp_win, logp_lose, ref_win, ref_lose, beta=1.0):
@@ -172,13 +176,13 @@ def preference_pair_loss(logp_win, logp_lose, ref_win, ref_lose, beta=1.0):
     return -torch.nn.functional.logsigmoid(beta * (implied_win - implied_lose)).mean()
 ```
 
-- `logp_win`、`logp_lose`：当前策略给胜者和败者的对数概率。
-- `ref_win`、`ref_lose`：冻结参考模型给出的同样两个数。
-- `logp_win - ref_win`：策略比参考模型更愿意写出胜者的程度，也就是胜者的隐含奖励。
+- `logp_win`、`logp_lose`：当前策略给胜者和败者整段回答的对数概率（回答中各 token 对数概率之和）。
+- `ref_win`、`ref_lose`：冻结参考模型给出的同样两个序列对数概率。
+- `logp_win - ref_win`：策略比参考模型更愿意写出胜者的程度，也就是胜者的隐含奖励（乘上 $$\beta$$ 后）。
 
 偏好数据里两份回答都已经写好，所以只要对策略和参考模型各做前向，不必再采样新回答。
 
-![RLHF 与 DPO 并排，以及一对回答的数值例子](https://pbs.twimg.com/media/HaNKwjzboAA5fkc.jpg)
+![RLHF 与 DPO 并排，以及一对回答的数值例子](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-5.jpg)
 
 *图 5：左边 RLHF 要训练多个网络并在线生成；右边 DPO 只训练策略，用偏好对和冻结参考模型直接算分类损失。下半部分用一对具体对数概率，展示隐含奖励差怎样进入损失。图源：Gaurav。*
 
@@ -214,13 +218,13 @@ $$
 
 结果监督的 GRPO 里，同一份回答中的每个生成 token 共用这一个优势。
 
-看一个具体算术题。提示是 $$17 \times 24$$，策略写出四份回答，其中两份得到 408。判定器给出的奖励是 $$[1, 0, 1, 0]$$。组均值是 0.5。若按样本标准差计算，四个数的标准差约为 0.577，优势约为：
+看一个具体算术题。提示是 $$17 \times 24$$，策略写出四份回答，其中两份得到 408。判定器给出的奖励是 $$[1, 0, 1, 0]$$。组均值是 0.5。按样本标准差（`ddof=1`）计算，四个数的标准差约为 0.577，优势约为（图 6 四舍五入记作 0.58 与 $$\pm 0.87$$）：
 
 $$
 A \approx [+0.866,\ -0.866,\ +0.866,\ -0.866]
 $$
 
-![同一提示下四份回答如何变成组内优势](https://pbs.twimg.com/media/HaNL0kwbwAAHhEF.jpg)
+![同一提示下四份回答如何变成组内优势](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-6.jpg)
 
 *图 6：没有 Critic 时，同一提示下的其他回答充当基线。答对的两份得到正优势，答错的两份得到负优势；一份回答里的每个 token 都乘上这同一个优势。图源：Gaurav。*
 
@@ -228,10 +232,10 @@ $$
 
 ```python
 def group_relative_loss(logp, logp_rollout, rewards, mask, clip_eps=0.2):
-    # rewards: [batch, group]
+    # logp, logp_rollout, mask: [B, G, T]; rewards: [B, G]
     centered = rewards - rewards.mean(dim=1, keepdim=True)
     scale = rewards.std(dim=1, keepdim=True) + 1e-6
-    adv = (centered / scale).unsqueeze(-1)          # 广播到该回答的每个 token
+    adv = (centered / scale).detach().unsqueeze(-1)  # 广播到该回答的每个 token
     ratio = (logp - logp_rollout).exp()
     surrogate = torch.minimum(
         ratio * adv,
@@ -242,7 +246,7 @@ def group_relative_loss(logp, logp_rollout, rewards, mask, clip_eps=0.2):
 ```
 
 - `rewards` 的形状是 `[B, G]`，`B` 是提示条数，`G` 是每条提示采样的回答数。
-- 优势先在组内标准化，再复制到该回答的每个 token。
+- 优势先在组内标准化，再广播到该回答的每个 token。
 - 概率比、裁剪和取最小，与 PPO 相同。
 - 先在一份回答内部按有效 token 平均，再对回答取平均。
 
@@ -256,13 +260,13 @@ GRPO 省下的是 Critic 的显存和计算。账单转到了采样侧：同一�
 
 推理模型的强化学习规模上去之后，GRPO 的几处限制变得具体起来。有的影响训练是否稳定，有的影响还能不能探索，有的影响已经采样出来的轨迹有没有被用上。2025 年相当一部分工作，是在补这些洞。
 
-![GRPO 损失里四处常见问题和对应修补](https://pbs.twimg.com/media/HaNM_slbcAA5xem.jpg)
+![GRPO 损失里四处常见问题和对应修补](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-7.jpg)
 
-*图 7：裁剪会让稀有 token 过早失去梯度；全对或全错的组教不会新东西；按回答长度去除会让长回答的每个 token 更轻；再除以组内标准差，会放大小一边倒的组。图源：Gaurav。*
+*图 7：原版 GRPO 损失里的四处问题——① 对称裁剪会让低概率探索 token 过早失去梯度；② 全对或全错的组优势为 0，教不会新东西；③ 除以单条回答长度会稀释长错误回答中每个 token 的惩罚；④ 除以组内标准差会放大一边倒组的更新权重。图源：Gaurav。*
 
 ### 5.1 动态采样
 
-上一节已经看到：同一提示下所有回答拿到相同奖励时，优势全为 0。训练越往后，越多提示对当前模型变得过于容易，有效批次随之变小。[DAPO](https://arxiv.org/abs/2503.14476)（Decoupled Clip and Dynamic sAmpling Policy Optimization）用动态采样处理这件事：先多采一些提示，丢掉正确率为 0% 或 100% 的组，再继续采样，直到凑满一批仍能分出对错的组。
+上一节已经看到：同一提示下所有回答拿到相同奖励时，优势全为 0（图 7 中的 ②）。训练越往后，越多提示对当前模型变得过于容易，有效批次随之变小。[DAPO](https://arxiv.org/abs/2503.14476)（Decoupled Clip and Dynamic sAmpling Policy Optimization）用动态采样处理这件事：先多采一些提示，丢掉正确率为 0% 或 100% 的组，再继续采样，直到凑满一批仍能分出对错的组。
 
 生成开销并不会因此消失，因为要知道一组有没有信息，仍得把轨迹写完并打分。DAPO 在 Qwen2.5-32B 底座上的累加消融里，前面几项改完之后，AIME 2024 的 `avg@32` 是 42；再加上动态采样，到了 50。这个 50 也是论文摘要里报告的最终成绩。消融按固定顺序叠加，42 到 50 这一步对应的是动态采样接在已有改动之后的增量。
 
@@ -276,7 +280,7 @@ $$
 
 $$\mathcal{V}$$ 是词表。熵下降，说明分布越来越尖。模型更容易反复采到相似的推理路径，另一些解法就更难被试到。
 
-DAPO 指出，从 PPO 继承来的裁剪是原因之一：
+DAPO 指出，从 PPO 继承来的对称裁剪是原因之一（图 7 中的 ①）：
 
 ```python
 ratio = (logp - logp_rollout).exp()
@@ -286,7 +290,7 @@ surrogate = torch.minimum(
 )
 ```
 
-正优势时，低概率 token 只要把概率抬高一点，比率就容易顶到上界，随后梯度被裁成 0。DAPO 把上下界拆开，提高上侧裁剪阈值（论文取 $$\varepsilon_{\mathrm{low}}=0.2$$、$$\varepsilon_{\mathrm{high}}=0.28$$），给这类探索 token 留出更多上升空间。作者观察到，这样做有助于维持训练中的策略熵和生成多样性。下界仍保持原来的宽度，避免负优势方向把概率一次压得太狠。
+正优势时，采样概率只有 `0.01` 的稀有 token 只要涨到 `0.012`，比率就已经顶到 `1.2` 的上界，随后梯度被裁成 0。DAPO 把上下界拆开（Clip-Higher），提高上侧裁剪阈值（论文取 $$\varepsilon_{\mathrm{low}}=0.2$$、$$\varepsilon_{\mathrm{high}}=0.28$$），给这类探索 token 留出更多上升空间。作者观察到，这样做有助于维持训练中的策略熵和生成多样性。下界仍保持原来的宽度，避免负优势方向把概率一次压得太狠。
 
 ### 5.3 CISPO
 
@@ -298,14 +302,14 @@ $$
 \nabla_\theta (\rho_t A_t) = \rho_t A_t \, \nabla_\theta \log \pi_\theta(a_t \mid s_t)
 $$
 
-重要性比在这里相当于给第一节里 REINFORCE 梯度加的一个权重。因此，同一政策梯度可以用两种写法计算：
+重要性比在这里相当于给第一节里 REINFORCE 梯度加的一个权重。因此，同一策略梯度可以用两种写法计算：
 
 ```python
 # 未裁剪的比率乘优势
-loss = -(ratio * adv)
+loss = -(ratio * adv.detach())
 
 # 等价的加权对数概率
-loss = -(ratio.detach() * adv * logp)
+loss = -(ratio.detach() * adv.detach() * logp)
 ```
 
 CISPO 采用第二种写法，并把裁剪直接做在重要性权重上：
@@ -314,10 +318,19 @@ CISPO 采用第二种写法，并把裁剪直接做在重要性权重上：
 ratio = (logp - logp_rollout).exp()
 weight = ratio.detach().clamp(max=1 + eps_high)
 
-loss = -(weight * adv * logp * mask).sum() / mask.sum()
+loss = -(weight * adv.detach() * logp * mask).sum() / mask.sum()
 ```
 
 反向传播时，重要性权重保持常数。即便权重已经被裁到上限，梯度仍能从 `logp` 流回策略。MiniMax-M1 在 Qwen2.5-32B 的对照实验里报告，CISPO 用大约一半的训练步数就能达到 DAPO 的水平。论文实现里主要调节上界，下界放得很宽。
+
+### 5.4 归一化偏差与序列级比率
+
+图 7 下半部分还标出了原版 GRPO 里另外两处归一化细节：
+
+- **长度归一化偏差（③）。** 先在每条回答内部除以各自长度 `mask.sum(-1)`，会让长回答里单个 token 分摊到的权重更小：答对时偏爱短回答，答错时却会减轻长废话里每个 token 的惩罚，诱发错误推理越写越长。[Dr. GRPO](https://arxiv.org/abs/2503.20783) 改用固定常数做分母，DAPO 则改为按整个批次的有效 token 总数统一平均（token-level PG loss）。
+- **标准差归一化偏差（④）。** 除以组内标准差时，8 条里只对 1 条（或对 7 条）这种极度一边倒的组，标准差很小，算出来的优势反而远大于对半开的题目，相当于给过难或过易的边界样本加了额外权重。Dr. GRPO 直接去掉除以标准差这一步，只减组均值；后文第七节的 Kimi K3 也沿用了只减组均值的基线。
+
+此外，长序列和 MoE 模型训练里，逐 token 的重要性比率容易累积较大方差。Qwen 团队提出的 [GSPO](https://arxiv.org/abs/2507.18071)（Group Sequence Policy Optimization）把重要性比率和裁剪从 token 级改到经长度归一化的整段序列似然比上，与序列级的结果奖励对齐，提升了大规模长思维链与 MoE 强化学习的稳定性。
 
 ---
 
@@ -327,9 +340,9 @@ loss = -(weight * adv * logp * mask).sum() / mask.sum()
 
 这就是 Agentic RL 的直观含义。模型通过一连串动作（常见是工具调用）与环境交互，再根据环境返回的观察决定下一步。这一整段交互构成一条轨迹。
 
-![一条修代码轨迹里，哪些 token 进入损失](https://pbs.twimg.com/media/HaNTlDmakAAEsG0.jpg)
+![一条修代码轨迹里，哪些 token 进入损失](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-8.jpg)
 
-*图 8：策略写出工具调用，沙箱返回观察；只有策略自己采样的 token 进入损失，工具输出只作为后续上下文。轨迹可以在中途暂停、保存沙箱状态，下一轮再续跑。最后由隐藏测试给整条轨迹一个奖励。图源：Gaurav。*
+*图 8：策略写出工具调用，沙箱返回观察；只有策略自己采样的 token 参与损失计算（`m = 1`），工具输出只作为只读上下文（`m = 0`）。轨迹可以在中途暂停、保存沙箱状态，下一轮再续跑。最后由隐藏测试给整条轨迹一个奖励。图源：Gaurav。*
 
 ### 6.1 带观察的采样
 
@@ -359,16 +372,16 @@ $$a_t$$ 是策略采取的动作，$$o_t$$ 是对应观察。策略梯度的形�
 常见的两种拆法是：
 
 - **异步训练。** [AReaL](https://arxiv.org/abs/2505.24298) 一类系统把采样和训练拆开，一部分轨迹还在生成时，策略已经可以更新。
-- **部分 rollout。** Kimi K3 沿着 Kimi k1.5 的 partial rollout 往前做：未完成轨迹连同沙箱状态一起做检查点，后续迭代再恢复。报告给出的数字是，基于 Firecracker microVM，检查点和恢复延迟可低至 133 ms 和 49 ms。
+- **部分 rollout。** Kimi K3 沿着 [Kimi k1.5](https://arxiv.org/abs/2501.12599) 的 partial rollout 往前做：未完成轨迹连同沙箱状态一起做检查点，后续迭代再恢复。报告给出的数字是，基于 Firecracker microVM，检查点和恢复延迟可低至 133 ms 和 49 ms。
 
 两种做法有同一个后果：一条轨迹还没写完，策略可能已经变了。于是即便这批数据还没做第一次梯度更新，重要性比也可能已经不等于 1。
 
-CISPO 的办法是给重要性权重封顶。Kimi K2.5 和 SAO 用的是双侧掩码：比率落到指定区间之外的 token，无论优势正负，都不贡献策略梯度。
+CISPO 的办法是给重要性权重封顶。[Kimi K2.5](https://arxiv.org/abs/2602.02276) 和 [SAO](https://arxiv.org/abs/2607.07508) 用的是双侧掩码：比率落到指定区间之外的 token，无论优势正负，都不贡献策略梯度。
 
 ```python
 def masked_ratio_loss(logp, logp_rollout, adv, mask, lo, hi):
     ratio = (logp - logp_rollout).detach().exp()
-    keep = (ratio > lo) & (ratio < hi)
+    keep = (ratio >= lo) & (ratio <= hi)
     weight = torch.where(keep, ratio, torch.zeros_like(ratio))
     return -(weight * adv.detach() * logp * mask).sum() / mask.sum()
 ```
@@ -379,7 +392,7 @@ Kimi K2.5 还在每个 token 上加了一项对数比的平方惩罚。K3 把陈
 
 图 8 里，两次编辑之后才得到一个奖励。问题随之出现：每次编辑该分到多少功劳？
 
-![同一条轨迹上三种信用分配办法](https://pbs.twimg.com/media/HaNVBZEbIAAY_6n.jpg)
+![同一条轨迹上三种信用分配办法](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-9.jpg)
 
 *图 9：轨迹级基线把同一个优势发给每一步，包括中间那次无效编辑；Critic 可以只压低变差的那一步；GiGPO 则把不同轨迹里落到同一状态的动作再组成一组。图中数字为示意。图源：Gaurav。*
 
@@ -397,11 +410,11 @@ Kimi K3 即便面对上千次工具调用、累计上下文到百万 token 的�
 
 ## 七、Kimi K3 怎样做后训练（2026）
 
-先回到第六节的长尾问题。八道编程轨迹里，七道已经结束，第八道还在跑。Kimi K3 的做法是：这一组继续等，训练器可以先用已经收齐的其他组更新策略；没写完的那条轨迹和它的沙箱状态先存下来，下一轮再续。
+先回到第六节的长尾问题。同一道编程题采样的八条轨迹里，七条已经结束，第八条还在跑。Kimi K3 的做法是：这一组继续等，训练器可以先用已经收齐的其他组更新策略；没写完的那条轨迹和它的沙箱状态先存下来，下一轮再续。
 
 K3 报告把后训练写成三个阶段：SFT 冷启动，按领域和推理强度训练专家策略，再用多教师在线蒸馏把专家收成一个模型。
 
-![Kimi K3 后训练的三个阶段](https://pbs.twimg.com/media/HaNVxOUakAAuScB.jpg)
+![Kimi K3 后训练的三个阶段](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-10.jpg)
 
 *图 10：先用校验过的轨迹做 SFT；再在三个领域、三档推理强度上训练九个专家；最后让学生自己采样，按 token 向对应教师对齐。图源：Gaurav。*
 
@@ -431,7 +444,7 @@ Moonshot 用上一代 Kimi 系列里的领域专用模型生成轨迹，再经�
 ```python
 def kimi_style_loss(logp, logp_old, rewards, mask, lo, hi, reg):
     # 组均值作基线，不做标准差归一化
-    adv = (rewards - rewards.mean(dim=1, keepdim=True)).unsqueeze(-1)
+    adv = (rewards - rewards.mean(dim=1, keepdim=True)).detach().unsqueeze(-1)
     log_ratio = logp - logp_old.detach()
     ratio = log_ratio.exp()
     inside = (ratio >= lo) & (ratio <= hi)
@@ -453,11 +466,13 @@ K3 报告把陈旧 rollout 上的稳定训练，归到这项逐 token 正则。
 
 九个专家的能力，最后要收进同一个模型。所用方法是 Multi-Teacher On-Policy Distillation（MOPD），由小米 [MiMo-V2-Flash](https://arxiv.org/abs/2601.02780) 提出。
 
-学生模型自己采样轨迹。按当前领域和推理强度，从九个专家里选出对应教师，计算逐 token 奖励。教师给学生采到的这个 token 更高概率，奖励为正；教师给得更低，奖励为负。K3 的写法是教师与学生的对数概率差，再截断到 $$[-R_{\max}, R_{\max}]$$：
+学生模型自己采样轨迹。按当前领域 $$d$$ 和推理强度档位 $$e$$，从九个专家里选出对应教师 $$\pi_{\mathrm{teacher}}^{(d,e)}$$，计算逐 token 奖励。教师给学生采到的这个 token 更高概率，奖励为正；教师给得更低，奖励为负。K3 的写法是教师与学生的对数概率差，再截断到 $$[-R_{\max}, R_{\max}]$$：
 
 $$
 r_{\mathrm{opd}}(y_t \mid e, x, y_{<t}) = \mathrm{clip}\left(\mathrm{sg}\left(\log\frac{\pi_{\mathrm{teacher}}^{(d,e)}(y_t \mid x, y_{<t})}{\pi_\theta(y_t \mid e, x, y_{<t})}\right), -R_{\max}, R_{\max}\right)
 $$
+
+其中 $$\mathrm{sg}$$ 表示停梯度；专家教师本身对应单一档位 $$(d, e)$$，因此只以 $$(x, y_{<t})$$ 为条件，而统一学生 $$\pi_\theta$$ 额外以目标推理强度 $$e$$ 为条件。
 
 ```python
 def mopd_token_reward(logp_teacher, logp_student, r_max=2.0):
@@ -465,7 +480,7 @@ def mopd_token_reward(logp_teacher, logp_student, r_max=2.0):
     return gap.clamp(-r_max, r_max)
 ```
 
-![三个 token 上的教师—学生对数概率差](https://pbs.twimg.com/media/HaNXCgLacAAC-WZ.jpg)
+![三个 token 上的教师—学生对数概率差](https://raw.githubusercontent.com/kakack/kakack.github.io/master/_images/20261228-11.jpg)
 
 *图 11：学生写出三个 token 后，逐位比较教师和学生的概率。教师更喜欢的 token 得到正奖励，双方接近则接近 0，教师明显不喜欢的 token 得到负奖励，极端差值会被截断。图源：Gaurav。*
 
@@ -476,10 +491,6 @@ def mopd_token_reward(logp_teacher, logp_student, r_max=2.0):
 ## 八、2022 到 2026，到底变了什么
 
 把五年里换过的配方收成一张表，三个问题会重新露出来：分数从哪来，优势相对谁来算，同一批样本怎样更新策略。
-
-![各阶段在奖励、优势、样本和正则上的对照](https://pbs.twimg.com/media/HaNZkdVaoAAlujN.jpg)
-
-*图 12：从 PPO 式 RLHF 到 Kimi K3 的 RL 与 MOPD，奖励来源、优势估计、训练样本形态和正则方式都在变。图源：Gaurav。*
 
 | 阶段 | 奖励从哪来 | 优势相对谁 | 训练时手里有什么 | 更新时怎样按住偏移 |
 | --- | --- | --- | --- | --- |
@@ -497,7 +508,7 @@ def mopd_token_reward(logp_teacher, logp_student, r_max=2.0):
 
 ## 参考资料
 
-- Gaurav, [A Primer on RL-Post-Training for LLMs!](https://x.com/gauravisnotme/status/2135783379501240609)（2026-12-23）
+- Gaurav, [A Primer on RL Post-Training for LLMs](https://x.com/gauravisnotme/article/2135783379501240609)（2026-12-23）
 - Williams, [Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning](https://link.springer.com/article/10.1007/BF00992696)（REINFORCE, 1992）
 - Christiano et al., [Deep Reinforcement Learning from Human Preferences](https://arxiv.org/abs/1706.03741)（2017）
 - Stiennon et al., [Learning to Summarize from Human Feedback](https://arxiv.org/abs/2009.01325)（2020）
@@ -510,13 +521,16 @@ def mopd_token_reward(logp_teacher, logp_student, r_max=2.0):
 - Ahmadian et al., [Back to Basics: Revisiting REINFORCE-Style Optimization for Learning from Human Feedback](https://arxiv.org/abs/2402.14740)（RLOO, 2024）
 - Lambert et al., [Tülu 3](https://arxiv.org/abs/2411.15124)（RLVR, 2024）
 - DeepSeek-AI, [DeepSeek-R1](https://arxiv.org/abs/2501.12948)（2025）
+- Kimi Team, [Kimi k1.5](https://arxiv.org/abs/2501.12599)（2025）
 - Yu et al., [DAPO](https://arxiv.org/abs/2503.14476)（2025）
+- Liu et al., [Understanding R1-Zero-Like Training: A Critical Perspective](https://arxiv.org/abs/2503.20783)（Dr. GRPO, 2025）
 - MiniMax, [MiniMax-M1](https://arxiv.org/abs/2506.13585)（CISPO, 2025）
-- Kimi Team, [Kimi K2](https://arxiv.org/abs/2507.20534)（2025）
-- Kimi Team, [Kimi K2.5](https://arxiv.org/abs/2602.02276)（2026）
-- Kimi Team, [Kimi K3](https://arxiv.org/abs/2607.24653)（2026）
-- Zheng et al., [AReaL](https://arxiv.org/abs/2505.24298)（2025）
+- Zheng et al., [Group Sequence Policy Optimization](https://arxiv.org/abs/2507.18071)（GSPO, 2025）
+- Fu et al., [AReaL](https://arxiv.org/abs/2505.24298)（2025）
 - Feng et al., [GiGPO](https://arxiv.org/abs/2505.10978)（2025）
-- Hou et al., [SAO](https://arxiv.org/abs/2607.07508)（2026）
+- Kimi Team, [Kimi K2](https://arxiv.org/abs/2507.20534)（2025）
 - Xiaomi MiMo, [MiMo-V2-Flash](https://arxiv.org/abs/2601.02780)（MOPD, 2026）
+- Kimi Team, [Kimi K2.5](https://arxiv.org/abs/2602.02276)（2026）
+- Hou et al., [SAO](https://arxiv.org/abs/2607.07508)（2026）
+- Kimi Team, [Kimi K3](https://arxiv.org/abs/2607.24653)（2026）
 - OpenAI, [Spinning Up: Intro to Policy Optimization](https://spinningup.openai.com/en/latest/spinningup/rl_intro3.html)
