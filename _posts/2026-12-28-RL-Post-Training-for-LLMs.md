@@ -2,7 +2,7 @@
 layout: post
 tags: [LLM, NLP, Training]
 title: A Primer on RL-Post-Training for LLMs !
-date: 2026-12-29
+date: 2026-12-28
 author: Kyrie Chen
 comments: true
 toc: true
