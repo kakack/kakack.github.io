@@ -1,7 +1,7 @@
 ---
 layout: post
 tags: [LLM, NLP, Training, AI Infra]
-title: 两个老师都只给了 4%，学生为什么会选它？聊聊多教师在线蒸馏
+title: Multi Teacher On-Policy-Distillation
 date: 2026-12-17
 author: Kyrie Chen
 comments: true
